@@ -41,6 +41,7 @@ struct NativePresentationStyleModifier: ViewModifier {
     @RouterEnvironment private var router
     @Environment(\.routeScope) private var routeScope
     @Environment(\.routePresentation) private var routePresentation
+    @Environment(\.routePresentationModifier) private var presentationModifier
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -58,6 +59,7 @@ struct NativePresentationStyleModifier: ViewModifier {
                     RouteView(scope: $0.scope)
                         .environment(\.routerEngine, router)
                         .environment(\.routePresentation, routePresentation)
+                        .environment(\.routePresentationModifier, presentationModifier)
                 }
                 .transaction { transaction in
                     if disablesDismissalAnimations { transaction.disablesAnimations = true }

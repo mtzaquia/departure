@@ -31,6 +31,7 @@ import SwiftUI
 /// ```
 public struct WithRouter<Content: View>: View {
     @State private var router: RouterEngine
+    private let presentationModifier: AnyRoutePresentationModifier?
     @ViewBuilder private let content: Content
 
     public var body: some View {
@@ -38,6 +39,7 @@ public struct WithRouter<Content: View>: View {
             .routingAutomatically()
             .routeScopeEnvironment(router.root, router: router)
             .environment(\.routerEngine, router)
+            .environment(\.routePresentationModifier, presentationModifier)
     }
 
     /// Creates the application's routing host with local and global declarations.
@@ -46,9 +48,36 @@ public struct WithRouter<Content: View>: View {
     ///   - router: An optional owner handle for app-level navigation.
     ///   - content: The application's root content.
     public init(routes: RootRouteMap, router: RootRouter? = nil, @ViewBuilder content: () -> Content) {
+        self.init(routes: routes, router: router, modifier: nil, content: content)
+    }
+
+    /// Creates a routing host that applies a SwiftUI modifier to each routed destination.
+    ///
+    /// Pushes, replacements, sheets, and covers receive the modifier, including
+    /// global routes and destinations reached through branches. Style the application
+    /// root and branch roots with ordinary SwiftUI modifiers on those views.
+    ///
+    /// Read `@Environment(\.routePresentation)` in the modifier for the destination's
+    /// live effective style. Environment values installed by the modifier are visible
+    /// in both ``RouteContext/environment`` and the destination view's environment.
+    ///
+    /// - Parameters:
+    ///   - routes: Definitions shared by this routing owner.
+    ///   - router: An optional owner handle for app-level navigation.
+    ///   - presentationModifier: The modifier applied at each routed destination.
+    ///   - content: The application's root content.
+    public init<Modifier: ViewModifier>(routes: RootRouteMap, router: RootRouter? = nil,
+                                        presentationModifier: Modifier, @ViewBuilder content: () -> Content) {
+        self.init(routes: routes, router: router, modifier: AnyRoutePresentationModifier(presentationModifier),
+                  content: content)
+    }
+
+    private init(routes: RootRouteMap, router: RootRouter?, modifier: AnyRoutePresentationModifier?,
+                 @ViewBuilder content: () -> Content) {
         let engine = router?.engine ?? RouterEngine(routes: routes)
         engine.configureMap(routes)
         self._router = State(wrappedValue: engine)
+        self.presentationModifier = modifier
         self.content = content()
     }
 }
