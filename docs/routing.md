@@ -172,6 +172,30 @@ struct EditorView: View {
 
 The value updates when presentation size classes change, including for screens pushed inside an adapting sheet. Read it with `@Environment` to follow updates; a stored copy is a snapshot. Outside Departure destinations, the style is `nil` and both flags are `false`.
 
+## Customize presentations across the routing tree
+
+Pass a SwiftUI `ViewModifier` as `presentationModifier:` on `WithRouter` to apply it to every routed destination, including global routes and destinations in branches. Apply modifiers to the application root and branch roots directly.
+
+```swift
+extension EnvironmentValues {
+  @Entry var usesSheetChrome = false
+}
+
+struct AppRoutePresentationModifier: ViewModifier {
+  @Environment(\.routePresentation) private var presentation
+
+  func body(content: Content) -> some View {
+    content.environment(\.usesSheetChrome, presentation.effectivePresentationStyle == .sheet)
+  }
+}
+
+WithRouter(routes: routes, presentationModifier: AppRoutePresentationModifier()) {
+  AppView()
+}
+```
+
+The modifier reads the destination's live presentation state. Both `context.environment.usesSheetChrome` in the destination builder and `@Environment(\.usesSheetChrome)` in its view receive the value. An adapted cover and a push within a sheet both receive `false` in this example. Use `isWithinSheetRoute` to include pushes and replacements within a sheet.
+
 ## Find the nearest eligible declaration
 
 A global request uses the root catalog and presents above the foreground flow. Other scoped requests search their branch and enclosing scopes. The same type may occur in several scopes; the nearest eligible owner wins. Duplicate route types at one scope report a diagnostic and disable that key, just like duplicate hooks. A conflict stops lookup; it cannot fall back to an ancestor or sibling declaration. Duplicate branch values disable that branch. Distinct declarations remain available.

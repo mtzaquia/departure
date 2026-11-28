@@ -26,6 +26,7 @@ public struct RouteView: View {
     let scope: RouteScope
     @RouterEnvironment private var router
     @Environment(\.routePresentation) private var inheritedPresentation
+    @Environment(\.routePresentationModifier) private var presentationModifier
     private let effectivePresentationStyle: RoutePresentation.Style?
     private weak var nativePresentation: NativePresentationLifetime?
     init(scope: RouteScope, nativePresentation: NativePresentationLifetime? = nil,
@@ -35,10 +36,20 @@ public struct RouteView: View {
         self.effectivePresentationStyle = effectivePresentationStyle
     }
     public var body: some View {
-        DestinationContent(scope: scope)
+        destinationContent
             .routingAutomatically(nativePresentation: nativePresentation)
             .routeScopeEnvironment(scope, router: router)
             .environment(\.routePresentation, presentation)
+    }
+
+    @ViewBuilder
+    private var destinationContent: some View {
+        let content = DestinationContent(scope: scope)
+        if let presentationModifier {
+            content.modifier(presentationModifier)
+        } else {
+            content
+        }
     }
 
     private var presentation: RoutePresentationState {
