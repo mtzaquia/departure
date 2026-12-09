@@ -53,33 +53,34 @@ struct RoutePresentationEnvironmentTests {
             RouteDestination(PresentationSheetRoute.self) { _, context in
                 let _ = #expect(context.presentation == context.environment.routePresentation)
                 NavigationStack {
-                    PresentationReader(name: "sheet", recorder: recorder, context: context.presentation)
+                    PresentationReader(name: "sheet", recorder: recorder, context: .init(context.environment))
                         .routing()
                 }
             }
             RouteDestination(PresentationFirstRoute.self) { _, context in
                 let _ = #expect(context.presentation == context.environment.routePresentation)
-                PresentationReader(name: "first", recorder: recorder, context: context.presentation)
+                PresentationReader(name: "first", recorder: recorder, context: .init(context.environment))
             }
             RouteDestination(PresentationSecondRoute.self) { _, context in
                 let _ = #expect(context.presentation == context.environment.routePresentation)
-                PresentationReader(name: "second", recorder: recorder, context: context.presentation)
+                PresentationReader(name: "second", recorder: recorder, context: .init(context.environment))
             }
             RouteDestination(PresentationCoverRoute.self) { _, context in
                 let _ = #expect(context.presentation == context.environment.routePresentation)
-                PresentationReader(name: "cover", recorder: recorder, context: context.presentation)
+                PresentationReader(name: "cover", recorder: recorder, context: .init(context.environment))
             }
             RouteDestination(PresentationReplacementRoute.self) { _, context in
                 let _ = #expect(context.presentation == context.environment.routePresentation)
-                PresentationReader(name: "replacement", recorder: recorder, context: context.presentation)
+                PresentationReader(name: "replacement", recorder: recorder, context: .init(context.environment))
             }
         }
-        let root = WithRouter(routes: routes, router: owner) {
+        let root = WithRouter(routes: routes, router: owner, presentationModifier: PresentationProbeModifier()) {
             PresentationReader(name: "root", recorder: recorder)
         }
         let host = PresentationTestHost(root)
         defer { host.close() }
-        try #require(await waitUntil { recorder.views["root"] == RoutePresentationState() })
+        try #require(await waitUntil { recorder.views["root"]?.presentation == RoutePresentation() })
+        #expect(recorder.views["root"]?.injectedPresentation == nil)
 
         await owner.current.present(PresentationSheetRoute())
         try #require(await waitUntil { recorder.matches("sheet", style: .sheet, withinSheet: true, global: true) })
@@ -136,6 +137,30 @@ struct RoutePresentationEnvironmentTests {
         try #require(await waitUntil { recorder.matches("replacement", style: .replace, withinSheet: coverIsSheet) })
     }
 
+    @Test func outerNavigationStackReceivesPresentationModifier() async throws {
+        let owner = RootRouter()
+        let recorder = PresentationRecorder()
+        let routes = RootRouteMap {
+            Push(PresentationFirstRoute.self)
+        } destinations: {
+            RouteDestination(PresentationFirstRoute.self) { _, context in
+                PresentationReader(name: "push", recorder: recorder, context: .init(context.environment))
+            }
+        }
+        let root = NavigationStack {
+            WithRouter(routes: routes, router: owner, presentationModifier: PresentationProbeModifier()) {
+                PresentationReader(name: "root", recorder: recorder)
+                    .routing()
+            }
+        }
+        let host = PresentationTestHost(root)
+        defer { host.close() }
+        try #require(await waitUntil { owner.engine.root.isInstalledInView })
+        await owner.current.present(PresentationFirstRoute())
+        try #require(await waitUntil { recorder.matches("push", style: .push, withinSheet: false) },
+                     "Views: \(recorder.views); contexts: \(recorder.contexts)")
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(15)
         while !condition(), ContinuousClock.now < deadline {
@@ -151,27 +176,50 @@ private struct PresentationSecondRoute: Route {}
 private struct PresentationCoverRoute: Route {}
 private struct PresentationReplacementRoute: Route {}
 
+private extension EnvironmentValues {
+    @Entry var injectedPresentation: RoutePresentation?
+}
+
+private struct PresentationProbeModifier: ViewModifier {
+    @Environment(\.routePresentation) private var presentation
+
+    func body(content: Content) -> some View {
+        content.environment(\.injectedPresentation, presentation)
+    }
+}
+
+@MainActor private struct PresentationReading: @MainActor Equatable {
+    let presentation: RoutePresentation
+    let injectedPresentation: RoutePresentation?
+
+    init(_ environment: EnvironmentValues) {
+        presentation = environment.routePresentation
+        injectedPresentation = environment.injectedPresentation
+    }
+}
+
 @MainActor private final class PresentationRecorder {
-    var views: [String: RoutePresentationState] = [:]
-    var contexts: [String: RoutePresentationState] = [:]
+    var views: [String: PresentationReading] = [:]
+    var contexts: [String: PresentationReading] = [:]
 
     func matches(_ name: String, style: RoutePresentation.Style, withinSheet: Bool, global: Bool = false) -> Bool {
         guard let view = views[name], let context = contexts[name] else { return false }
-        return view == context && view.effectivePresentationStyle == style
-            && view.isWithinSheetRoute == withinSheet && view.isGlobalRoute == global
+        return view == context && view.injectedPresentation == view.presentation
+            && view.presentation.effectivePresentationStyle == style
+            && view.presentation.isWithinSheetRoute == withinSheet && view.presentation.isGlobalRoute == global
     }
 }
 
 private struct PresentationReader: View {
     let name: String
     let recorder: PresentationRecorder
-    var context: RoutePresentationState?
-    @Environment(\.routePresentation) private var presentation
+    var context: PresentationReading?
+    @Environment(\.self) private var environment
 
     var body: some View {
         Text(name)
             .frame(minWidth: 200, minHeight: 150)
-            .onChange(of: presentation, initial: true) { _, value in recorder.views[name] = value }
+            .onChange(of: PresentationReading(environment), initial: true) { _, value in recorder.views[name] = value }
             .onChange(of: context, initial: true) { _, value in recorder.contexts[name] = value }
     }
 }

@@ -46,6 +46,22 @@ public extension EnvironmentValues {
     @Entry var routePresentation = RoutePresentation()
 }
 
+extension EnvironmentValues {
+    @Entry var routePresentationModifier: AnyRoutePresentationModifier?
+}
+
+struct AnyRoutePresentationModifier: ViewModifier {
+    private let apply: (Content) -> AnyView
+
+    init<Modifier: ViewModifier>(_ modifier: Modifier) {
+        apply = { AnyView($0.modifier(modifier)) }
+    }
+
+    func body(content: Content) -> some View {
+        apply(content)
+    }
+}
+
 extension RoutePresentation {
     /// Uses the presenter's traits, rather than a sheet's potentially narrower content.
     func effectiveStyle(inCompactSizeClass compact: Bool) -> Style {
