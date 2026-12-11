@@ -169,9 +169,15 @@ extension RouterEngine {
 
     /// Resolves a command's captured origin; an absent origin is the internal
     /// current-scope lookup used by engine operations.
-    func navigationSource(_ origin: RouteRequestOrigin?) -> RouteScope? {
-        if let origin { return origin.resolve(in: tree) }
-        return currentRouteScope
+    func navigationSource(_ origin: RouteRequestOrigin?, reportsMissingBranch: Bool = false) -> RouteScope? {
+        guard let origin else { return currentRouteScope }
+        switch origin.resolve(in: tree) {
+        case let .resolved(scope): return scope
+        case let .missingBranch(warning):
+            if reportsMissingBranch { log.departureWarning(warning) }
+            return nil
+        case .inactive: return nil
+        }
     }
 
 }

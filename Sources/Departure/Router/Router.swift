@@ -63,8 +63,8 @@ public struct Router: Equatable {
     /// External callers can capture an application-root router through ``RootRouter/root``.
     ///
     /// Obtaining the router does not activate the branch. A presentation owned by
-    /// the branch activates it through the container's selection binding. A missing
-    /// branch produces an inactive command rather than falling back to another branch.
+    /// the branch activates it through the container's selection binding. A command
+    /// targeting a missing branch reports a warning and is rejected.
     /// Route lookup does not fall back to sibling branches when the target has no match.
     /// Branch routers are tied to the owning container rather than the requesting
     /// destination, so they remain usable after that destination is dismissed.
@@ -177,46 +177,60 @@ public struct Router: Equatable {
 
 /// Carries request identity across resolution and navigation readiness waits.
 final class RouteRequestOrigin: Equatable {
+    enum Resolution {
+        case resolved(RouteScope)
+        case missingBranch(DepartureWarningEvent)
+        case inactive
+    }
+
     weak var scope: RouteScope?
     let scopeID: ObjectIdentifier
     let branches: [AnyHashable]
+    private let capturedBranchContainer: Bool
 
-    init(scope: RouteScope, branches: [AnyHashable] = []) {
+    init(scope: RouteScope, branches: [AnyHashable] = [], capturedBranchContainer: Bool = true) {
         self.scope = scope
         self.scopeID = ObjectIdentifier(scope)
         self.branches = branches
+        self.capturedBranchContainer = capturedBranchContainer
     }
 
     func targeting(_ branch: AnyHashable, in tree: RouteTree?) -> RouteRequestOrigin? {
         guard let scope, let tree, scope.belongs(to: tree) else { return nil }
         if branches.isEmpty {
-            guard let owner = scope.ancestry.first(where: { $0.branchContainer != nil }) else { return nil }
-            return RouteRequestOrigin(scope: owner, branches: [branch])
+            let owner = scope.ancestry.first { $0.branchContainer != nil }
+            return RouteRequestOrigin(scope: owner ?? scope, branches: [branch], capturedBranchContainer: owner != nil)
         }
-        return RouteRequestOrigin(scope: scope, branches: branches + [branch])
+        return RouteRequestOrigin(scope: scope, branches: branches + [branch],
+            capturedBranchContainer: capturedBranchContainer)
     }
 
     static func == (lhs: RouteRequestOrigin, rhs: RouteRequestOrigin) -> Bool {
         lhs.scopeID == rhs.scopeID && lhs.branches == rhs.branches
+            && lhs.capturedBranchContainer == rhs.capturedBranchContainer
     }
 }
 
 extension RouteRequestOrigin {
-    func resolve(in tree: RouteTree) -> RouteScope? {
-        guard let scope, scope.belongs(to: tree) else { return nil }
-        guard branches.isEmpty == false else { return scope }
+    func resolve(in tree: RouteTree) -> Resolution {
+        guard let scope, scope.belongs(to: tree) else { return .inactive }
+        guard let firstBranch = branches.first else { return .resolved(scope) }
 
         // Branch handles already capture their container at creation. Losing
         // that container must not redirect a stored handle to an ancestor.
-        guard scope.branchContainer != nil else { return nil }
+        guard capturedBranchContainer, scope.branchContainer != nil else {
+            return .missingBranch(.branchContainerMissing(branch: firstBranch, source: scope))
+        }
         var container = scope
         for (index, branch) in branches.enumerated() {
-            guard let child = container.branchScopes[branch] else { return nil }
-            if index == branches.count - 1 { return child.activeLocalScope }
+            guard let child = container.branchScopes[branch] else {
+                return .missingBranch(.branchTargetMissing(branch: branch, container: container))
+            }
+            if index == branches.count - 1 { return .resolved(child.activeLocalScope) }
             // Stay at the next container instead of following its selected branch
             // into a destination that no longer owns the nested branch map.
             container = child.path.scopes.reversed().first { $0.branchContainer != nil } ?? child
         }
-        return nil
+        return .inactive
     }
 }

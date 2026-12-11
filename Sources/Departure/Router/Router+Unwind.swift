@@ -68,7 +68,7 @@ extension RouterEngine {
         }
         #endif
         log.departureDebug(.unwindRequested(target: selection))
-        guard let source = navigationSource(origin) else { return false }
+        guard let source = navigationSource(origin, reportsMissingBranch: !Task.isCancelled) else { return false }
         guard let target = resolveUnwind(selection, from: source) else {
             if selection != .policy(.current) {
                 log.departureWarning(.unwindRouteTargetMissing(target: selection))
@@ -88,7 +88,7 @@ extension RouterEngine {
         }
         #endif
         log.departureDebug(.resetToRootRequested)
-        guard let source = navigationSource(origin) else { return false }
+        guard let source = navigationSource(origin, reportsMissingBranch: !Task.isCancelled) else { return false }
         let plan = tree.rootUnwindPlan()
         guard !plan.removedScopes.isEmpty else {
             log.departureDebug(.unwindSkippedNoRoute)

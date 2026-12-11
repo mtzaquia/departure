@@ -27,7 +27,7 @@ import os
 public enum Departure {
     /// The amount of diagnostic detail emitted by Departure in debug builds.
     public enum DebugLogLevel: Sendable {
-        /// Disables Departure engine logs.
+        /// Disables optional Departure diagnostics.
         case off
         /// Shows requests, routing decisions, outcomes, and resulting route paths.
         case normal
@@ -62,7 +62,11 @@ enum DepartureLogTrace {
 enum DepartureWarningEvent {
     case pushHostOutsideNavigationStack
     case routeDroppedNoDeclaration(routeType: any Route.Type)
+    case branchTargetMissing(branch: AnyHashable, container: RouteScope)
+    case branchContainerMissing(branch: AnyHashable, source: RouteScope)
+    case branchRoutingTargetMissing(branch: AnyHashable, parent: RouteScope)
     case unwindRouteTargetMissing(target: RouterEngine.UnwindSelection)
+    case unwindPayloadUnhandled(routeType: any Route.Type, payloadType: Any.Type)
 
     var renderedMessage: String {
         let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
@@ -70,11 +74,23 @@ enum DepartureWarningEvent {
         return "[\(category)]\(trace) \(marker) \(message)"
     }
 
+    var privateBranchValue: AnyHashable? {
+        switch self {
+        case let .branchTargetMissing(branch, _),
+             let .branchContainerMissing(branch, _),
+             let .branchRoutingTargetMissing(branch, _):
+            return branch
+        default:
+            return nil
+        }
+    }
+
     private var category: String {
         switch self {
         case .pushHostOutsideNavigationStack: "route"
         case .routeDroppedNoDeclaration: "route"
-        case .unwindRouteTargetMissing: "unwind"
+        case .branchTargetMissing, .branchContainerMissing, .branchRoutingTargetMissing: "branch"
+        case .unwindRouteTargetMissing, .unwindPayloadUnhandled: "unwind"
         }
     }
 
@@ -86,6 +102,15 @@ enum DepartureWarningEvent {
                 + "for example: `NavigationStack { Root().routing() }`."
         case let .routeDroppedNoDeclaration(routeType):
             return "dropped \(String(reflecting: routeType)) — no declaration found"
+        case let .branchTargetMissing(branch, container):
+            return "cannot target a \(String(describing: type(of: branch.base))) branch in "
+                + "\(branchScopeName(container)) — no matching Branch declaration"
+        case let .branchContainerMissing(branch, source):
+            return "cannot target a \(String(describing: type(of: branch.base))) branch from "
+                + "\(branchScopeName(source)) — no enclosing Branches group was captured"
+        case let .branchRoutingTargetMissing(branch, parent):
+            return ".routing(_:) found no \(String(describing: type(of: branch.base))) branch in "
+                + "\(branchScopeName(parent)), so content inherits its parent scope"
         case let .unwindRouteTargetMissing(target):
             let description = switch target {
             case .policy(.current): "a live destination"
@@ -93,7 +118,16 @@ enum DepartureWarningEvent {
             case let .routeType(type): "a live \(departureDebugName(for: type))"
             }
             return "could not find \(description) from the source scope"
+        case let .unwindPayloadUnhandled(routeType, payloadType):
+            return "unwound \(String(describing: routeType)) without delivering its "
+                + "\(String(describing: payloadType)) payload — no matching UnwindHandler"
         }
+    }
+
+    private func branchScopeName(_ scope: RouteScope) -> String {
+        if let route = scope.route { return departureDebugName(for: type(of: route)) }
+        if let route = scope.currentRoute { return "a branch of \(departureDebugName(for: type(of: route)))" }
+        return scope.branchID == nil ? "the application root" : "a root-owned branch"
     }
 }
 
@@ -175,8 +209,13 @@ extension Logger {
     }
 
     func departureWarning(_ event: @autoclosure () -> DepartureWarningEvent) {
-        let message = event().renderedMessage
-        warning("\(message, privacy: .public)")
+        let event = event()
+        let message = event.renderedMessage
+        if let branch = event.privateBranchValue {
+            warning("\(message, privacy: .public) | branch=\(String(describing: branch), privacy: .private)")
+        } else {
+            warning("\(message, privacy: .public)")
+        }
     }
 
     func departureInfo(_ message: @autoclosure () -> String) {

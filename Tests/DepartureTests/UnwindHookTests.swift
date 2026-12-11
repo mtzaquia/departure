@@ -632,13 +632,13 @@ struct UnwindHookTests {
         let reset = engine.tree.rootUnwindPlan()
 
         let first = try #require(engine.beginUnwindHandlerDelivery(for: source,
-            payload: "draft", in: parent, removing: local.removedScopes))
+            payload: "draft", in: parent, removing: local.removedScopes).delivery)
         let duplicate = try #require(engine.beginUnwindHandlerDelivery(for: source,
-            payload: "unused", in: parent, removing: local.removedScopes))
+            payload: "unused", in: parent, removing: local.removedScopes).delivery)
         let differentHook = try #require(engine.beginUnwindHandlerDelivery(for: source,
-            payload: 42, in: parent, removing: local.removedScopes))
+            payload: 42, in: parent, removing: local.removedScopes).delivery)
         let differentReceiver = try #require(engine.beginUnwindHandlerDelivery(for: source,
-            payload: "saved", in: engine.root, removing: reset.removedScopes))
+            payload: "saved", in: engine.root, removing: reset.removedScopes).delivery)
         #expect(first === duplicate)
         #expect(source.unwindHandlerDeliveries.count == 3)
 

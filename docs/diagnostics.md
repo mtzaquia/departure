@@ -64,6 +64,14 @@ The hint describes the registered host and suggests a placement to check; it doe
 
 Invoking `@UnwindRoute` or `router.unwind` with a missing route type or modal emits a warning identifying the requested boundary, including in Release builds and with `Departure.debug = .off`. The request returns `false` and does not dismiss a different destination.
 
+The following warnings also appear independently of the debug level:
+
+- A command targeting a missing branch reports the container it searched. A command with no enclosing branch container reports its source.
+- A mounted `.routing(branchValue)` with no matching declaration reports that its content inherits the parent scope.
+- An unwind that commits with an unmatched explicit payload reports the route and payload types. The unwind still completes.
+
+Branch warnings mark the requested value private in unified logging. Unwind warnings include only the payload type.
+
 `router.resetToRoot()` logs “requested reset to application root” before the existing removal and completion events. Its trace identifier correlates handler delivery and native teardown with that reset.
 
 ## Logging and privacy

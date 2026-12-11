@@ -31,6 +31,7 @@ public extension View {
     func routing() -> some View { modifier(RoutingModifier()) }
 
     /// Connects a branch's content to its predefined scope.
+    /// When the branch is missing, the content inherits the parent scope and a warning is emitted.
     func routing<Branch: Hashable & Sendable>(_ branch: Branch) -> some View {
         modifier(BranchRoutingModifier(branch: AnyHashable(branch)))
     }
@@ -117,16 +118,28 @@ private struct RoutingModifier: ViewModifier {
 }
 
 private struct BranchRoutingModifier: ViewModifier {
+    private struct MissingBranch: Equatable {
+        let parentID: ObjectIdentifier
+        let value: AnyHashable
+    }
+
     let branch: AnyHashable
     @RouterEnvironment private var router
     @Environment(\.routeScope) private var parent
+
     func body(content: Content) -> some View {
         if let scope = parent?.branchScopes[branch] {
             content
                 .routingAutomatically()
                 .routeScopeEnvironment(scope, router: router)
         } else {
-            content
+            let missing = parent.map { MissingBranch(parentID: ObjectIdentifier($0), value: branch) }
+            content.onChange(of: missing, initial: true) { _, missing in
+                guard let missing, let parent, ObjectIdentifier(parent) == missing.parentID,
+                      let tree = parent.tree, parent.belongs(to: tree),
+                      parent.branchScopes[missing.value] == nil else { return }
+                log.departureWarning(.branchRoutingTargetMissing(branch: missing.value, parent: parent))
+            }
         }
     }
 }

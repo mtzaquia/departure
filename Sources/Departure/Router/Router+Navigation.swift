@@ -440,8 +440,15 @@ extension RouterEngine {
         defer { finishNavigationOperation(operation) }
         if case .preparingUnwind = operation.stage {
             guard let source, isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
-            let delivery = registeredDelivery ?? beginUnwindHandlerDelivery(for: source, payload: payload,
-                in: targetScope, removing: operation.removedScopes)
+            let delivery: RouteScope.UnwindHandlerDelivery?
+            let warning: DepartureWarningEvent?
+            if let registeredDelivery {
+                delivery = registeredDelivery
+                warning = nil
+            } else {
+                (delivery, warning) = beginUnwindHandlerDelivery(for: source, payload: payload,
+                    in: targetScope, removing: operation.removedScopes)
+            }
             defer {
                 if let delivery { source.releaseUnwindHandlerDelivery(delivery) }
             }
@@ -450,6 +457,7 @@ extension RouterEngine {
             // during notification. Explicit commands still require a live caller.
             guard isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
             commitNavigationOperation(operation)
+            if let warning, !source.belongs(to: tree) { log.departureWarning(warning) }
         }
         await waitForNavigationOperation(operation)
         if logsCompletion {
@@ -521,17 +529,24 @@ extension RouterEngine {
         payload: Any?,
         in targetScope: RouteScope?,
         removing removedScopes: [RouteScope]
-    ) -> RouteScope.UnwindHandlerDelivery? {
-        guard let sourceRoute = sourceScope.route,
-              let match = unwindHandlerBinding(for: sourceScope, payload: payload, in: targetScope, removing: removedScopes)?.declaration
-        else {
-            return nil
+    ) -> (delivery: RouteScope.UnwindHandlerDelivery?, warning: DepartureWarningEvent?) {
+        let removed = Set(removedScopes.map(ObjectIdentifier.init))
+        guard let sourceRoute = sourceScope.route, removed.contains(ObjectIdentifier(sourceScope)),
+              sourceScope.belongs(to: tree), let targetScope, targetScope.belongs(to: tree) else { return (nil, nil) }
+
+        let routeType = type(of: sourceRoute)
+        let match: RouteScope.UnwindHandlerMatch
+        switch targetScope.firstUnwindHandlerBinding(for: routeType, payload: payload, in: tree, excluding: removed) {
+        case let .declared(value): match = value
+        case .conflict: return (nil, nil)
+        case nil:
+            return (nil, payload.map { .unwindPayloadUnhandled(routeType: routeType, payloadType: type(of: $0)) })
         }
 
         let key = RouteScope.UnwindHandlerDelivery.Key(receiver: ObjectIdentifier(match.scope), hook: match.identity)
         if let delivery = sourceScope.unwindHandlerDeliveries[key] {
             delivery.participants += 1
-            return delivery
+            return (delivery, nil)
         }
 
         let entry = Task { @MainActor [weak sourceScope] in
@@ -547,17 +562,7 @@ extension RouterEngine {
         }
         let delivery = RouteScope.UnwindHandlerDelivery(key: key, entry: entry)
         sourceScope.unwindHandlerDeliveries[key] = delivery
-        return delivery
-    }
-
-    private func unwindHandlerBinding(
-        for sourceScope: RouteScope, payload: Any?, in targetScope: RouteScope?, removing removedScopes: [RouteScope]
-    ) -> DeclarationBinding<RouteScope.UnwindHandlerMatch>? {
-        guard let route = sourceScope.route, tree.routePath(containing: sourceScope) != nil else { return nil }
-        let removed = Set(removedScopes.map(ObjectIdentifier.init))
-        guard removed.contains(ObjectIdentifier(sourceScope)) else { return nil }
-        return targetScope?.firstUnwindHandlerBinding(for: type(of: route), payload: payload,
-            in: tree, excluding: removed)
+        return (delivery, nil)
     }
 
     func beginNavigationOperation(plan: RouteTree.UnwindPlan? = nil,
@@ -610,14 +615,15 @@ extension RouterEngine {
     @discardableResult
     func requestRouteWhenReady(
         _ route: any Route,
-        origin: RouteRequestOrigin? = nil
+        origin: RouteRequestOrigin? = nil,
+        reportsMissingBranch: Bool = true
     ) async -> RouteScope? {
         let origin = origin ?? RouteRequestOrigin(scope: currentRouteScope)
-        guard !Task.isCancelled, navigationSource(origin) != nil else { return nil }
+        guard !Task.isCancelled, navigationSource(origin, reportsMissingBranch: reportsMissingBranch) != nil else { return nil }
 
         if isNavigating, presentationAdmission == nil, !hasPresentationAwaitingInsertion {
             guard await waitForNavigation(route, origin: origin) else { return nil }
-            return await requestRouteWhenReady(route, origin: origin)
+            return await requestRouteWhenReady(route, origin: origin, reportsMissingBranch: false)
         }
         let request = PresentationRequest(route)
         guard await beginPresentationRequest(request) else { return nil }
@@ -665,7 +671,7 @@ extension RouterEngine {
         let operation = beginNavigationOperation(plan: plan)
         // Register before scheduling so an overlapping explicit unwind can
         // finish its own commit decision without releasing the shared entry.
-        let delivery = beginUnwindHandlerDelivery(for: sourceScope, payload: nil, in: targetScope,
+        let (delivery, _) = beginUnwindHandlerDelivery(for: sourceScope, payload: nil, in: targetScope,
             removing: operation.removedScopes)
         if delivery == nil { commitNavigationOperation(operation) }
         Task { @MainActor in
