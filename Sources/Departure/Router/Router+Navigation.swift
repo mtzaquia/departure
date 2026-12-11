@@ -51,63 +51,74 @@ extension RouterEngine {
             notifying: sourceScope, payload: payload, in: retained, logsCompletion: true)
     }
 
-    func appendRoute(_ route: any Route, after match: ResolvedRouteTarget) async -> RouteScope? {
+    func appendRoute(_ route: any Route, after match: ResolvedRouteTarget,
+                     request: PresentationRequest) async -> RouteScope? {
         guard match.presentingScope.belongs(to: tree), !match.presentingScope.hasConflictingPresentationHosts,
               !Task.isCancelled else { return nil }
-        if await prepareReplacement(after: match) { return nil }
+        guard await prepareReplacement(after: match, request: request) else { return nil }
 
         // Preparation may remove the requesting child. Its captured presentation anchor
         // must remain in the live navigation tree for the accepted navigation to continue.
         guard match.presentingScope.belongs(to: tree), !Task.isCancelled else { return nil }
         if let equivalent = equivalentRouteMatch(to: route, after: match) {
-            guard await activateBranch(for: match) else { return nil }
+            guard await activateBranch(for: match, request: request) else { return nil }
             return await reuseEquivalentRoute(route, at: equivalent,
                 plan: tree.presentationUnwindPlan(after: match, retaining: equivalent))
         }
 
         log.departureDebug(.routeAppendPreparing(route: route, match: match))
-        return await commitPresentation(route, after: match, unwinding: tree.presentationUnwindPlan(after: match))
+        return await commitPresentation(route, after: match, unwinding: tree.presentationUnwindPlan(after: match),
+            request: request)
     }
 
     /// Keep an inline selection's native stack until its pushed children finish popping.
-    private func prepareReplacement(after match: ResolvedRouteTarget) async -> Bool {
+    private func prepareReplacement(after match: ResolvedRouteTarget, request: PresentationRequest) async -> Bool {
         guard match.declaration.presentationKind == .replace,
               let replacing = routePresentation(from: match.presentingScope, matching: .replace,
                   hostedBy: match.presentationHostID)?.scope,
               let path = tree.routePath(containing: replacing),
               path.scopesRemoved(after: replacing).contains(where: {
                   $0.presentationDeclaration?.presentationKind == .push
-              }) else { return false }
+              }) else { return true }
 
         let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [replacing]))
         commitNavigationOperation(operation, preservesModalPresentationBindings: false)
+        if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
+            releasePresentationAdmission(request)
+        }
         await waitForNavigationOperation(operation)
-        let wasSuperseded = pendingRoute != nil || bufferedPresentationRequest != nil
         finishNavigationOperation(operation)
-        return wasSuperseded
+        return await canResumePresentation(request)
     }
 
     private func commitPresentation(
         _ route: any Route,
         after match: ResolvedRouteTarget,
-        unwinding plan: RouteTree.UnwindPlan
+        unwinding plan: RouteTree.UnwindPlan,
+        request: PresentationRequest
     ) async -> RouteScope? {
         let operation = beginNavigationOperation(plan: plan, presentation: .init(route: route, match: match))
         return await withTaskCancellationHandler {
             commitNavigationOperation(operation, preservesModalPresentationBindings: false)
+            let shouldAppend: Bool
             if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
                 replacePendingRoute(.presentation(operation))
+                releasePresentationAdmission(request)
                 await waitForNavigationOperation(operation, releasesAfterModal: true)
-                if takePendingPresentation(operation) {
-                    if !Task.isCancelled { await appendPreparedRoute(operation) }
-                } else if operation.presentation != nil {
-                    log.departureDebug(.routeAppendSuperseded(route: route))
-                }
+                shouldAppend = takePendingPresentation(operation)
             } else {
-                operation.outgoing = [:]
-                await appendPreparedRoute(operation)
+                shouldAppend = true
             }
-            finishNavigationOperation(operation)
+            finishNavigationOperation(operation, continuesPresentation: shouldAppend)
+            if shouldAppend {
+                if await canResumePresentation(request) {
+                    await appendPreparedRoute(operation, request: request)
+                } else {
+                    operation.discardPresentation()
+                    if !Task.isCancelled { log.departureDebug(.routeAppendSuperseded(route: route)) }
+                }
+            }
+            if isPendingPresentation(operation) { releasePresentationAdmission(request) }
             let destination = await operation.waitForPresentation()
             return !Task.isCancelled ? destination : nil
         } onCancel: {
@@ -117,12 +128,12 @@ extension RouterEngine {
         }
     }
 
-    private func appendPreparedRoute(_ operation: NavigationOperation) async {
+    private func appendPreparedRoute(_ operation: NavigationOperation, request: PresentationRequest) async {
         guard let presentation = operation.presentation,
               presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
         let match = presentation.match
         let waitsForBranchActivation = waitsForBranchActivation(for: match)
-        guard await activateBranch(for: match) else { operation.discardPresentation(); return }
+        guard await activateBranch(for: match, request: request) else { operation.discardPresentation(); return }
         appendOrPendRoute(operation, waitsForBranchActivation: waitsForBranchActivation)
     }
 
@@ -192,17 +203,17 @@ extension RouterEngine {
         return owner.activeBranch != branchID
     }
 
-    private func activateBranch(for match: ResolvedRouteTarget) async -> Bool {
+    private func activateBranch(for match: ResolvedRouteTarget, request: PresentationRequest) async -> Bool {
         guard let branchID = match.branchID else {
             return true
         }
 
         let scope = match.declaringScope
 
-        return await activateBranch(branchID, in: scope)
+        return await activateBranch(branchID, in: scope, request: request)
     }
 
-    func activateBranch(_ branchID: AnyHashable, in scope: RouteScope) async -> Bool {
+    func activateBranch(_ branchID: AnyHashable, in scope: RouteScope, request: PresentationRequest? = nil) async -> Bool {
         guard canActivateBranch(branchID, in: scope) else { return false }
         guard scope.activeBranch != branchID else {
             log.departureDebug(.branchActivationSkipped(branch: branchID, scope: scope))
@@ -218,9 +229,10 @@ extension RouterEngine {
         }
 
         guard let dismissal else { return didActivate }
+        if let request { releasePresentationAdmission(request) }
         await performPlannedUnwind(dismissal)
-        return !Task.isCancelled && pendingRoute == nil && bufferedPresentationRequest == nil
-            && scope.belongs(to: tree) && scope.activeBranch == branchID
+        if let request, !(await canResumePresentation(request)) { return false }
+        return !Task.isCancelled && scope.belongs(to: tree) && scope.activeBranch == branchID
     }
 
     func commitBranchSelection(_ branch: AnyHashable, in scope: RouteScope, writesBinding: Bool)
@@ -550,22 +562,21 @@ extension RouterEngine {
         return operation
     }
 
-    func finishNavigationOperation(_ operation: NavigationOperation) {
+    func finishNavigationOperation(_ operation: NavigationOperation, continuesPresentation: Bool = false) {
         guard let index = navigationOperations.firstIndex(where: { $0 === operation }) else { return }
         operation.outgoing = [:]
-        operation.finishTeardown(awaitingHost: isPendingPresentation(operation))
+        operation.finishTeardown(awaitingHost: continuesPresentation || isPendingPresentation(operation))
         navigationOperations.remove(at: index)
-        if !isNavigating { pendingRoute?.request?.resume(true) }
+        if !isNavigating {
+            pendingRoute?.request?.resume(true)
+            if let request = presentationAdmission, request.isWaitingToCommit {
+                request.readiness.resume(true)
+            }
+        }
     }
 
     func outgoingPresentation(for key: PresentationKey) -> NavigationOperation.Outgoing? {
         navigationOperations.reversed().lazy.compactMap { $0.outgoing[key] }.first
-    }
-
-    enum RouteRequestStage {
-        case resolve
-        case resolveAdmitted
-        case presentResolved
     }
 
     private func isPendingPresentation(_ operation: NavigationOperation) -> Bool {
@@ -594,65 +605,53 @@ extension RouterEngine {
     @discardableResult
     func requestRouteWhenReady(
         _ route: any Route,
-        stage: RouteRequestStage = .resolve,
         origin: RouteRequestOrigin? = nil
     ) async -> RouteScope? {
         let origin = origin ?? RouteRequestOrigin(scope: currentRouteScope)
-        // A surviving ancestor's handler can request follow-up before unwind commits.
-        // Source lifetime and declaration eligibility are rechecked after the operation completes.
-        guard Task.isCancelled == false, navigationSource(origin) != nil else { return nil }
-        if case .resolve = stage, isPresentationRequestInProgress || !isNavigating {
-            guard await beginPresentationRequest(route) else { return nil }
-            defer { finishPresentationRequest() }
-            return await requestRouteWhenReady(route, stage: .resolveAdmitted, origin: origin)
-        }
-        if isNavigating {
-            // An admitted caller that has not committed its presentation still
-            // yields to the latest attempt while navigation is suspended.
-            guard bufferedPresentationRequest == nil else { return nil }
-            let request = PendingNavigation.Request(route: route)
-            let ready = await withTaskCancellationHandler {
-                defer {
-                    if pendingRoute?.request === request { pendingRoute = nil }
-                }
-                repeat {
-                    let ready = await withCheckedContinuation { continuation in
-                        guard !Task.isCancelled else {
-                            continuation.resume(returning: false)
-                            return
-                        }
-                        request.continuation = continuation
-                        if pendingRoute?.request !== request { replacePendingRoute(.request(request)) }
-                    }
-                    // A wake-up does not claim the slot. A newer attempt may win,
-                    // or another unwind may start before this caller gets its turn.
-                    guard ready, !Task.isCancelled, pendingRoute?.request === request,
-                          navigationSource(origin) != nil else { return false }
-                } while isNavigating
-                return true
-            } onCancel: {
-                Task { @MainActor [weak self] in
-                    if self?.pendingRoute?.request === request {
-                        self?.replacePendingRoute(nil)
-                    }
-                }
-            }
-            guard ready else { return nil }
-        }
-
         guard !Task.isCancelled, navigationSource(origin) != nil else { return nil }
-        // A ready caller still occupies the latest slot until it resumes. An
-        // eligible new attempt supersedes it even after teardown has finished.
-        if pendingRoute?.request != nil { replacePendingRoute(nil) }
-        switch stage {
-        case .resolve:
-            // A caller waking from the navigation buffer must acquire admission
-            // before resolving, in its original task and with its captured origin.
+
+        if isNavigating, presentationAdmission == nil, !hasPresentationAwaitingInsertion {
+            guard await waitForNavigation(route, origin: origin) else { return nil }
             return await requestRouteWhenReady(route, origin: origin)
-        case .resolveAdmitted:
-            return await requestAdmittedRoute(route, origin: origin)
-        case .presentResolved:
-            return await presentResolvedRoute(route, origin: origin)
+        }
+        let request = PresentationRequest(route)
+        guard await beginPresentationRequest(request) else { return nil }
+        defer { finishPresentationRequest(request) }
+        if isNavigating, !hasPresentationAwaitingInsertion {
+            guard bufferedPresentationRequest == nil,
+                  await waitForNavigation(route, origin: origin) else { return nil }
+        }
+        guard !Task.isCancelled, navigationSource(origin) != nil else { return nil }
+        // A ready caller still occupies the latest slot until it resumes.
+        if pendingRoute?.request != nil { replacePendingRoute(nil) }
+        return await requestAdmittedRoute(route, origin: origin, request: request)
+    }
+
+    func waitForNavigation(_ route: any Route, origin: RouteRequestOrigin) async -> Bool {
+        let request = PendingNavigation.Request(route: route)
+        return await withTaskCancellationHandler {
+            defer {
+                if pendingRoute?.request === request { pendingRoute = nil }
+            }
+            repeat {
+                let ready = await withCheckedContinuation { continuation in
+                    guard !Task.isCancelled else {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    request.continuation = continuation
+                    if pendingRoute?.request !== request { replacePendingRoute(.request(request)) }
+                }
+                // A wake-up does not claim the slot. Another unwind may start
+                // or a newer attempt may win before its caller gets its turn.
+                guard ready, !Task.isCancelled, pendingRoute?.request === request,
+                      navigationSource(origin) != nil else { return false }
+            } while isNavigating
+            return true
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                if self?.pendingRoute?.request === request { self?.replacePendingRoute(nil) }
+            }
         }
     }
 

@@ -3194,14 +3194,15 @@ struct RouterTests {
         }
 
         let supersessionDeadline = ContinuousClock.now + .seconds(5)
-        while !((router.bufferedPresentationRequest?.route ?? router.pendingRoute?.route) is AlertRoute),
+        while router.presentationAdmission?.isWaitingToCommit != true,
               ContinuousClock.now < supersessionDeadline {
             await Task.yield()
         }
 
         #expect(router.hasOutgoingPresentations == false)
         #expect(router.routePresentationBinding(from: appearanceScope, matching: .push).wrappedValue == nil)
-        #expect((router.bufferedPresentationRequest?.route ?? router.pendingRoute?.route) is AlertRoute)
+        #expect(router.presentationAdmission?.route is AlertRoute)
+        #expect(router.presentationAdmission?.isWaitingToCommit == true)
 
         router.routeScopeDidLeaveView(authenticationScope)
         _ = await requestTask.value

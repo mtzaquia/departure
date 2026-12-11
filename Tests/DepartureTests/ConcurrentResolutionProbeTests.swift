@@ -235,8 +235,128 @@ struct ConcurrentResolutionProbeTests {
         #expect(engine.bufferedPresentationRequest == nil)
     }
 
-    @Test(arguments: [false, true])
-    func deferredHostInsertionKeepsItsExactResultOrIsSuperseded(supersede: Bool) async throws {
+    @Test(arguments: [Contender.dropped, .unmapped, .invalidSelection, .cancelled, .accepted, .slow])
+    func committedModalReplacementYieldsOnlyToAnEligibleContender(contender: Contender) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testSheet(testDestination(SettingsRoute.self))
+            testSheet(testDestination(LoginRoute.self))
+            testSheet(testDestination(SlowProbeRoute.self))
+            if contender == .invalidSelection {
+                Branches {
+                    Branch("home") {}
+                    Branch("other") { testSheet(testDestination(OtherProbeRoute.self)) }
+                }
+            }
+        })
+        if contender == .invalidSelection {
+            engine.root.bindRoutingHost(RoutePresentationHostID(), automatic: false,
+                selection: AnyRouteBranchSelection(Binding.constant(0)))
+        }
+        let origin = RouteRequestOrigin(scope: engine.root)
+        await engine.present(SettingsRoute())
+        let outgoing = try #require(engine.routePresentation(from: engine.root, matching: .sheet))
+        let lifetime = NativePresentationLifetime()
+        lifetime.synchronize(outgoing)
+        lifetime.didAdmitPresentation(of: outgoing.id)
+        defer { lifetime.completeDismissal(of: outgoing.id, in: engine) }
+        let accepted = Task { await engine.requestRouteWhenReady(LoginRoute(), origin: origin) }
+        try await waitUntil { engine.pendingRoute?.operation?.presentation?.route is LoginRoute }
+
+        let gate = ProbeResolutionGate()
+        defer { gate.release() }
+        let newcomer = Task {
+            if contender == .unmapped || contender == .invalidSelection {
+                return await engine.requestRouteWhenReady(OtherProbeRoute(gate: gate), origin: origin)
+            }
+            return await engine.requestRouteWhenReady(
+                SlowProbeRoute(gate: gate, outcome: contender == .dropped ? .drop : .allow), origin: origin)
+        }
+        try await waitUntil { gate.resolutionCount == 1 }
+        #expect(engine.pendingRoute?.operation?.presentation?.route is LoginRoute)
+        if contender != .slow { gate.release() }
+        if contender == .dropped {
+            #expect(await newcomer.value == nil)
+        } else if contender != .slow {
+            try await waitUntil { engine.presentationAdmission?.isWaitingToCommit == true }
+            if contender == .cancelled {
+                newcomer.cancel()
+                #expect(await newcomer.value == nil)
+            }
+        }
+
+        lifetime.synchronize(nil)
+        lifetime.completeDismissal(of: outgoing.id, in: engine)
+        if contender == .accepted {
+            #expect(await accepted.value == nil)
+        } else {
+            let first = try #require(await accepted.value)
+            #expect(first.route is LoginRoute)
+            #expect(first === engine.tree.rootPath.last)
+        }
+        if contender == .slow { gate.release() }
+        let result = await newcomer.value
+        if contender == .accepted || contender == .slow {
+            #expect(result?.route is SlowProbeRoute)
+            #expect(result === engine.tree.rootPath.last)
+        } else {
+            #expect(result == nil)
+            #expect(engine.tree.rootPath.last?.route is LoginRoute)
+        }
+        if contender == .invalidSelection {
+            #expect(engine.root.activeBranch == AnyHashable("home"))
+        }
+        #expect(gate.resolutionCount == 1)
+        #expect(engine.pendingRoute == nil)
+        #expect(!engine.isPresentationRequestInProgress)
+    }
+
+    @Test(arguments: [Contender.dropped, .accepted])
+    func contenderDuringBranchDismissalMustBeAcceptedToReplaceAPendingPush(contender: Contender) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testSheet(testDestination(SlowProbeRoute.self))
+            Branches {
+                Branch("first") { testSheet(testDestination(SettingsRoute.self)) }
+                Branch("second") { testPush(testDestination(HomeDetailRoute.self)) }
+            }
+        })
+        let origin = RouteRequestOrigin(scope: engine.root)
+        let home = try #require(engine.root.branchScopes["first"])
+        await engine.present(SettingsRoute())
+        let outgoing = try #require(engine.routePresentation(from: home, matching: .sheet))
+        let lifetime = NativePresentationLifetime()
+        lifetime.synchronize(outgoing)
+        lifetime.didAdmitPresentation(of: outgoing.id)
+        defer { lifetime.completeDismissal(of: outgoing.id, in: engine) }
+        let push = Task { await engine.requestRouteWhenReady(HomeDetailRoute(), origin: origin) }
+        try await waitUntil { engine.root.activeBranch == AnyHashable("second") && engine.isNavigating }
+
+        let gate = ProbeResolutionGate()
+        defer { gate.release() }
+        let newcomer = Task { await engine.requestRouteWhenReady(
+            SlowProbeRoute(gate: gate, outcome: contender == .dropped ? .drop : .allow), origin: origin)
+        }
+        try await waitUntil { gate.resolutionCount == 1 }
+        gate.release()
+        if contender == .dropped {
+            #expect(await newcomer.value == nil)
+        } else {
+            try await waitUntil { engine.presentationAdmission?.isWaitingToCommit == true }
+        }
+
+        lifetime.synchronize(nil)
+        lifetime.completeDismissal(of: outgoing.id, in: engine)
+        if contender == .accepted {
+            #expect(await push.value == nil)
+            #expect(await newcomer.value === engine.currentRouteScope)
+            #expect(engine.currentRouteScope.route is SlowProbeRoute)
+        } else {
+            #expect(await push.value === engine.currentRouteScope)
+            #expect(engine.currentRouteScope.route is HomeDetailRoute)
+        }
+    }
+
+    @Test(arguments: [Contender.dropped, .accepted, .none])
+    func deferredHostInsertionKeepsItsExactResultOrIsSuperseded(contender: Contender) async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             testSheet(testDestination(SettingsRoute.self))
             Branches {
@@ -252,19 +372,27 @@ struct ConcurrentResolutionProbeTests {
         try await waitUntil { engine.pendingRoute?.operation != nil && !engine.isNavigating }
         #expect(branch.path.isEmpty)
         #expect(engine.isPresentationRequestInProgress)
-        if supersede {
+        if contender == .accepted {
             let latest = await engine.requestRouteWhenReady(SettingsRoute(), origin: origin)
             #expect(await first.value == nil)
             #expect(latest === engine.tree.rootPath.last)
             engine.routeScopeDidInstallInView(branch)
             #expect(branch.path.isEmpty)
         } else {
+            if contender == .dropped {
+                #expect(await engine.requestRouteWhenReady(DroppedRoute(), origin: origin) == nil)
+                #expect(engine.pendingRoute?.operation?.presentation?.route is CountingProbeRoute)
+            }
             engine.routeScopeDidInstallInView(branch)
             #expect(await first.value === branch.path.last)
             #expect(branch.path.count == 1)
         }
         #expect(!engine.isPresentationRequestInProgress)
         #expect(engine.pendingRoute == nil)
+    }
+
+    enum Contender: Sendable {
+        case dropped, unmapped, invalidSelection, cancelled, accepted, slow, none
     }
 
     private func fixture() -> RouterEngine {
@@ -331,6 +459,14 @@ private struct SlowReroutingProbeRoute: Route {
     func resolveRoute() async -> RouteResolution {
         await gate.wait()
         return .reroute(SlowProbeRoute(gate: next))
+    }
+}
+
+private struct OtherProbeRoute: Route {
+    let gate: ProbeResolutionGate
+    func resolveRoute() async -> RouteResolution {
+        await gate.wait()
+        return .allow
     }
 }
 

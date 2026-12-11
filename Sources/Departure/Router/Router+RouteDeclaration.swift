@@ -24,11 +24,12 @@ import Foundation
 
 extension RouterEngine {
     @discardableResult
-    func requestAdmittedRoute(_ route: some Route, origin: RouteRequestOrigin) async -> RouteScope? {
+    func requestAdmittedRoute(_ route: some Route, origin: RouteRequestOrigin,
+                              request: PresentationRequest) async -> RouteScope? {
         #if DEBUG
         guard DepartureLogTrace.id != nil else {
             return await DepartureLogTrace.$id.withValue(DepartureLogTrace.nextID(prefix: "r")) {
-                await requestAdmittedRoute(route, origin: origin)
+                await requestAdmittedRoute(route, origin: origin, request: request)
             }
         }
         #endif
@@ -38,14 +39,21 @@ extension RouterEngine {
         let resolvedRoute = await resolveRouteChain(startingWith: route)
         guard let resolvedRoute else { return nil }
 
-        // Resolution can suspend while another command starts an unwind. Re-enter the
-        // readiness gate without evaluating the resolved route a second time.
-        return await requestRouteWhenReady(resolvedRoute, stage: .presentResolved, origin: origin)
+        if isNavigating {
+            if hasPresentationAwaitingInsertion {
+                guard await waitToCommitPresentation(request, origin: origin) else { return nil }
+            } else {
+                // A resolver can finish while an independently requested unwind
+                // is active. Its latest waiter still owns the next turn.
+                guard bufferedPresentationRequest == nil,
+                      await waitForNavigation(resolvedRoute, origin: origin) else { return nil }
+            }
+        }
+        return await presentResolvedRoute(resolvedRoute, origin: origin, request: request)
     }
 
-    @discardableResult
-    func presentResolvedRoute(_ resolvedRoute: any Route, origin: RouteRequestOrigin? = nil) async -> RouteScope? {
-        let origin = origin ?? RouteRequestOrigin(scope: currentRouteScope)
+    private func presentResolvedRoute(_ resolvedRoute: any Route, origin: RouteRequestOrigin,
+                                      request: PresentationRequest) async -> RouteScope? {
         guard let source = navigationSource(origin), !Task.isCancelled else { return nil }
         let routeType = type(of: resolvedRoute)
         log.departureDebug(.routeLookupStarted(
@@ -67,17 +75,36 @@ extension RouterEngine {
             return nil
         }
 
-        if let currentRoute = source.route, currentRoute._isEqual(to: resolvedRoute),
-           source.attachedPresentationDeclaration(presentedBy: match.presentingScope,
-                matching: match.declaration.presentationKind, hostedBy: match.presentationHostID) != nil {
-            if !match.declaration.isGlobal, !(await activateScopeAncestors(source)) { return nil }
+        let isCurrent = source.route?._isEqual(to: resolvedRoute) == true
+            && source.attachedPresentationDeclaration(presentedBy: match.presentingScope,
+                matching: match.declaration.presentationKind, hostedBy: match.presentationHostID) != nil
+        let branchOwner = isCurrent ? source : (match.branchID == nil ? match.presentingScope : match.declaringScope)
+        let activations = match.declaration.isGlobal ? [] : branchActivations(for: branchOwner)
+        guard activations.allSatisfy({ canActivateBranch($0.branch, in: $0.owner) }) else { return nil }
+        if !isCurrent {
+            guard !match.presentingScope.hasConflictingPresentationHosts, tree.declarationIsCurrent(match) else { return nil }
+            if let branch = match.branchID, !canActivateBranch(branch, in: match.declaringScope) { return nil }
+        }
+
+        // A no-op keeps the accepted insertion unless the request reveals a
+        // different branch. A replacement claims the turn before its first mutation.
+        guard !Task.isCancelled else { return nil }
+        if !isCurrent || activations.contains(where: { $0.owner.activeBranch != $0.branch }) {
+            acceptPresentationRequest(request)
+        }
+        for (owner, branch) in activations.reversed() {
+            guard await activateBranch(branch, in: owner, request: request) else { return nil }
+        }
+        guard activations.allSatisfy({ $0.owner.participates(inBranch: $0.branch) }) else { return nil }
+
+        if isCurrent {
+            guard let currentRoute = source.route, source.belongs(to: tree) else { return nil }
             log.departureDebug(.routeNoOpEquivalent(route: resolvedRoute, currentRoute: currentRoute))
             return source
         }
-        guard await activatePresentationOwner(match) else { return nil }
         log.departureDebug(.routeMatched(route: resolvedRoute, match: match))
         log.departureDebug(.routeAcceptedAppend(route: resolvedRoute))
-        return await appendRoute(resolvedRoute, after: match)
+        return await appendRoute(resolvedRoute, after: match, request: request)
     }
 
     private func resolveRouteChain(startingWith route: any Route) async -> (any Route)? {
@@ -126,28 +153,10 @@ extension RouterEngine {
 }
 
 extension RouterEngine {
-    /// A reroute to a common ancestor activates that destination's owner, rather
-    /// than revealing the originally requested branch underneath it.
-    private func activatePresentationOwner(_ match: ResolvedRouteTarget) async -> Bool {
-        if match.declaration.isGlobal { return true }
-        if let branch = match.branchID, !canActivateBranch(branch, in: match.declaringScope) { return false }
-        let source = match.branchID == nil
-            ? match.presentingScope
-            : match.declaringScope
-        return await activateScopeAncestors(source)
-    }
-
-    private func activateScopeAncestors(_ scope: RouteScope) async -> Bool {
-        let ancestry: [(RouteScope, AnyHashable)] = scope.ancestry.compactMap { source in
+    private func branchActivations(for scope: RouteScope) -> [(owner: RouteScope, branch: AnyHashable)] {
+        scope.ancestry.compactMap { source in
             guard let branch = source.branchID, let previous = source.previousScopeInTree else { return nil }
             return (previous, branch)
         }
-        // Validate all bindings before writing any enclosing selection. Keep the
-        // final presentation branch's activation at its existing staging boundary.
-        guard ancestry.allSatisfy({ canActivateBranch($0.1, in: $0.0) }) else { return false }
-        for (owner, branch) in ancestry.reversed() {
-            guard await activateBranch(branch, in: owner) else { return false }
-        }
-        return scope.belongs(to: tree) && ancestry.allSatisfy { $0.0.participates(inBranch: $0.1) }
     }
 }
