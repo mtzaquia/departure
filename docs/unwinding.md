@@ -85,7 +85,7 @@ await router.resetToRoot(payload: SaveResult.saved)
 
 A reset includes global presentations. Reset is a router command; it is not an `@UnwindRoute` policy.
 
-The captured source must be live. Empty navigation and removed sources return `false`. A reset uses the requesting route for unwind-handler matching only when it removes that route. Accepted resets finish after native teardown.
+The captured source must be live. Empty navigation and removed sources return `false`. If a reset removes the requesting route, it looks for that route's handler from its nearest surviving ancestor up to the application root. A branch root that survives can handle the result. A reset from `rootRouter.root` clears navigation without delivering route results. Accepted resets finish after native teardown.
 
 Reset removes every branch owned by a removed container. Inactive pushes survive only in branches owned by the retained application root.
 

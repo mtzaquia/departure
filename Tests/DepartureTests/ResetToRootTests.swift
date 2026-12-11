@@ -29,6 +29,63 @@ import Testing
         #expect(engine.tree.rootPath.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func resetLooksUpTheRequestingRoutesHandlerFromItsSurvivingBranch(branchHasHandler: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") {
+                    testPush(testDestination(HomeDetailRoute.self)) {
+                        testPush(testDestination(SettingsRoute.self))
+                    }
+                }
+            }
+        })
+        let home = try #require(engine.root.branchScopes["home"])
+        var payloads: [String] = []
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self, expecting: String.self) { payloads.append("app \($0)") }.declaration
+        ])
+        home.installHookDeclarations(sourceID: "other route", hookDeclarations: [
+            UnwindHandler(HomeDetailRoute.self, expecting: String.self) { payloads.append("detail \($0)") }.declaration
+        ])
+        if branchHasHandler {
+            home.installHookDeclarations(sourceID: "requesting route", hookDeclarations: [
+                UnwindHandler(SettingsRoute.self, expecting: String.self) { payloads.append("home \($0)") }.declaration
+            ])
+        }
+        await Router(engine: engine, scope: home).present(HomeDetailRoute())
+        let detail = try #require(home.path.last)
+        await Router(engine: engine, scope: detail).present(SettingsRoute())
+        let settings = try #require(home.path.last)
+
+        #expect(await Router(engine: engine, scope: settings).resetToRoot(payload: "saved"))
+        #expect(home.belongs(to: engine.tree))
+        #expect(home.path.isEmpty)
+        #expect(payloads == (branchHasHandler ? ["home saved"] : ["app saved"]))
+    }
+
+    @Test func appRootResetClearsNavigationWithoutDeliveringRouteResults() async throws {
+        let owner = RootRouter()
+        _ = WithRouter(routes: RootRouteMap {
+            Branches { Branch("home") { testPush(testDestination(SettingsRoute.self)) } }
+        }, router: owner) { EmptyView() }
+        let engine = owner.engine
+        let home = try #require(engine.root.branchScopes["home"])
+        var calls = 0
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self, expecting: String.self) { _ in calls += 1 }.declaration
+        ])
+        home.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self, expecting: String.self) { _ in calls += 1 }.declaration
+        ])
+        await owner.root.branch("home").present(SettingsRoute())
+        #expect(!home.path.isEmpty)
+
+        #expect(await owner.root.resetToRoot(payload: "saved"))
+        #expect(home.path.isEmpty)
+        #expect(calls == 0)
+    }
+
     @Test func resetFromAnInactivePushNotifiesOnlyWhenThatPushIsLaterUnwound() async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             Branches {

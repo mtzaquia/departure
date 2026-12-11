@@ -89,14 +89,17 @@ extension RouterEngine {
         #endif
         log.departureDebug(.resetToRootRequested)
         guard let source = navigationSource(origin) else { return false }
-        let target = root
         let plan = tree.rootUnwindPlan()
         guard !plan.removedScopes.isEmpty else {
             log.departureDebug(.unwindSkippedNoRoute)
             return false
         }
-        log.departureDebug(.unwindAccepted(keepThrough: target, removing: plan.removedScopes.count))
+        // The plan already excludes branches owned by a departing container.
+        let landing = source.ancestry.first { ancestor in
+            plan.retainedScopes.contains { $0 === ancestor }
+        }
+        log.departureDebug(.unwindAccepted(keepThrough: root, removing: plan.removedScopes.count))
         return await performPlannedUnwind(beginNavigationOperation(plan: plan), notifying: source,
-            payload: payload, in: target, logsCompletion: true)
+            payload: payload, in: landing, logsCompletion: true)
     }
 }

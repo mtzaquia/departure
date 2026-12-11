@@ -501,6 +501,12 @@ struct UnwindHookTests {
             ]
         )
         landingScope.attachTestBranch(walletScope, for: AppTab.wallet)
+        landingScope.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self) { recorder.events.append("landing") }.declaration
+        ])
+        walletScope.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self) { recorder.events.append("wallet") }.declaration
+        ])
 
         await router.requestRoute(SettingsRoute())
         await router.resetToRoot()
