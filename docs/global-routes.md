@@ -25,6 +25,8 @@ let routes = RootRouteMap {
 
 Global requests use the same `await router.present(...)` API as local navigation. They preserve the invoking flow instead of crawling back to the catalog root. A single 2FA declaration can serve Checkout and Settings at different times; each presentation has its own route instance and state.
 
+A global stays in the foreground when an exclusive branch changes, whether the change comes from the selection binding or a presentation targeting or discovering another branch. Dismissing the global reveals the new selection. If the global is stacked above a modal declared by the outgoing branch, that modal stays as its native presenter until the global leaves.
+
 Global and local requests share the same presentation queue within a routing owner. A suspended local resolver can delay a global request. [Resolve guarded routes](routing.md#resolve-guarded-routes-and-stop-at-equality) describes how to keep time-sensitive presentations responsive.
 
 An equal global already in foreground ancestry is reused and its descendants are removed. A new value for the current global replaces that occurrence in its existing slot. A different global presents above the foreground. Global availability does not make the destination a singleton or protect it from ordinary ancestor navigation.
@@ -67,7 +69,7 @@ For notifications or deep links, keep a `RootRouter`. `rootRouter.root` captures
 
 ## Inherit presentation configuration
 
-Sheets, slide covers, and fade covers use the presenting SwiftUI hierarchy in the current window. Set shared environment values above `WithRouter` or at the intended presenting scope. `RouteContext.environment` reads the destination's actual rendering environment.
+Sheets, slide covers, and fade covers use the presenting SwiftUI hierarchy in the current window. In a map with global routes, Departure can host the first modal of an exclusive branch at its enclosing container so the native presentation stays mounted when the branch changes. Put environment values needed by those presentations on the container or above `WithRouter`. `RouteContext.environment` reads the destination's actual rendering environment.
 
 Presentation-scoped modifiers follow native SwiftUI rules. Departure leaves toolbar decisions to the system and does not copy window preferences or install device-specific overrides.
 

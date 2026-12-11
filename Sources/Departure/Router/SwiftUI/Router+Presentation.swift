@@ -59,13 +59,20 @@ extension RouterEngine {
 
     func routePresentation(from host: RouteScope, matching style: RoutePresentationKind,
                            hostedBy hostID: RoutePresentationHostID? = nil) -> PresentedRoute? {
-        guard !host.hasConflictingPresentationHosts, host.canDrivePresentation(matching: style),
+        guard !host.hasConflictingPresentationHosts,
               hostID == nil || host.presentationHostID == hostID else { return nil }
-        if let path = tree.routePath(containing: host),
-           let scope = path.scopes.first(where: {
-               $0.attachedPresentationDeclaration(presentedBy: host, matching: style, hostedBy: hostID) != nil
-           }) {
-            return PresentedRoute(scope: scope)
+        if tree.routePath(containing: host) != nil {
+            if style.isModal, let modal = host.lane.modal,
+               modal.presentation?.nativeHost === host, modal.presentationDeclaration?.presentationKind == style {
+                if let branch = host.branchID, let parent = host.parent,
+                   !parent.participates(inBranch: branch), !hasGlobalPresentation(startingAt: modal) { return nil }
+                return PresentedRoute(scope: modal)
+            }
+            if !style.isModal, let scope = host.routePath.scopes.first(where: {
+                $0.attachedPresentationDeclaration(presentedBy: host, matching: style, hostedBy: hostID) != nil
+            }) {
+                return PresentedRoute(scope: scope)
+            }
         }
         guard host !== root, let outgoing = outgoingPresentation(for: PresentationKey(host, style)),
               outgoing.retainsBinding else { return nil }

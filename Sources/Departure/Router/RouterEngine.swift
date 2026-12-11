@@ -42,7 +42,7 @@ final class RouterEngine: Identifiable, Equatable {
 
     @ObservationIgnored var presentationAdmission: PresentationRequest?
     @ObservationIgnored var bufferedPresentationRequest: PresentationRequest?
-    @ObservationIgnored var acceptedPresentationRequest: PresentationRequest?
+    var acceptedPresentationRequest: PresentationRequest?
 
     var isPresentationRequestInProgress: Bool {
         presentationAdmission != nil || acceptedPresentationRequest != nil

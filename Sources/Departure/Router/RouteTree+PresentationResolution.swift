@@ -51,7 +51,7 @@ extension RouteTree {
         let presentingForeground = foreground.ancestry.first { scope in
             // A committed destination can mount through its presenter. An unmounted
             // branch has no presentation origin, so it stops that chain.
-            sequence(first: scope) { $0.presentationOrigin }.contains {
+            sequence(first: scope) { $0.presentation?.nativeHost }.contains {
                 $0.isAvailableForPresentation && $0.presentationHostID != nil
             }
         }

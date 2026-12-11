@@ -259,20 +259,46 @@ extension RouterEngine {
         mutateRouteGraph {
             accepted = scope.setActiveBranch(branch, writesBinding: writesBinding)
             guard accepted, !scope.isConcurrent, let outgoingBranch = scope.branchScopes[previousBranch],
-                  let modal = scope.lane.modal, modal.ancestry.contains(where: { $0 === outgoingBranch }),
-                  let retained = modal.previousRouteScope else { return }
-
-            // The outgoing sheet can keep its own stack until SwiftUI tears it
-            // down. Its owning path and the lane slot are released together.
-            let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [retained]))
-            commitNavigationOperation(operation)
-            if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
-                dismissal = operation
-            } else {
-                finishNavigationOperation(operation)
+                  let modal = scope.lane.modal, modal.presentationDeclaration?.isGlobal != true,
+                  modal.ancestry.contains(where: { $0 === outgoingBranch })
+            else { return }
+            if hasGlobalPresentation(startingAt: modal) {
+                modal.isPendingBranchDismissal = true
+                return
             }
+            dismissal = beginBranchModalDismissal(modal)
         }
         return (accepted, dismissal)
+    }
+
+    private func beginBranchModalDismissal(_ modal: RouteScope) -> NavigationOperation? {
+        guard let retained = modal.previousRouteScope else { return nil }
+        let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [retained]))
+        commitNavigationOperation(operation)
+        if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) { return operation }
+        finishNavigationOperation(operation)
+        return nil
+    }
+
+    func hasGlobalPresentation(startingAt modal: RouteScope) -> Bool {
+        modal.presentationDeclaration?.isGlobal == true
+            || RouteTree.modalStack(in: modal.lane).contains { $0.presentationDeclaration?.isGlobal == true }
+            || navigationOperations.lazy.flatMap(\.removedScopes).contains {
+                $0.presentationDeclaration?.isGlobal == true && $0.isAwaitingPresentationEnd
+                    && $0.ancestry.contains { $0 === modal }
+            }
+    }
+
+    private func dismissInactiveBranchModal() async {
+        // A deselected branch's modal remains the native host of a global
+        // until that global and its presentation have left.
+        let stack = tree.modalStack
+        let aboveLastGlobal = stack.reversed().prefix { $0.presentationDeclaration?.isGlobal != true }
+        guard let modal = aboveLastGlobal.last(where: { $0.isPendingBranchDismissal && !$0.participatesInNavigation }),
+              !hasGlobalPresentation(startingAt: modal),
+              let dismissal = beginBranchModalDismissal(modal) else { return }
+        await waitForNavigationOperation(dismissal)
+        finishNavigationOperation(dismissal)
     }
 
     func canActivateBranch(_ branchID: AnyHashable, in scope: RouteScope) -> Bool {
@@ -371,8 +397,7 @@ extension RouterEngine {
     }
 
     private func canContinueBranchPresentation(from scope: RouteScope) -> Bool {
-        scope.belongs(to: tree)
-            && branchActivations(for: scope).allSatisfy { $0.owner.participates(inBranch: $0.branch) }
+        scope.belongs(to: tree) && scope.participatesInNavigation
     }
 
     private func needsBranchPresentationHost(_ branch: RouteScope, for match: ResolvedRouteTarget) -> Bool {
@@ -500,6 +525,7 @@ extension RouterEngine {
             if let warning, !source.belongs(to: tree) { log.departureWarning(warning) }
         }
         await waitForNavigationOperation(operation)
+        await dismissInactiveBranchModal()
         if logsCompletion {
             log.departureDebug(.unwindCompleted(path: tree.currentRoutePath.departureDebugPathDescription))
         }
@@ -549,7 +575,7 @@ extension RouterEngine {
         for path in plan.preservedPaths {
             let animatesFirstPush = !containsDepartingModal && !isDeparting(path.routePath.owner)
             for scope in path.scopes {
-                guard let host = scope.presentationOrigin, let declaration = scope.presentationDeclaration else { continue }
+                guard let host = scope.presentation?.nativeHost, let declaration = scope.presentationDeclaration else { continue }
                 let key = PresentationKey(host, declaration.presentationKind)
                 guard presentations[key] == nil else { continue }
                 let retainsBinding = containsDepartingModal && isDeparting(host)
@@ -675,7 +701,13 @@ extension RouterEngine {
         guard !Task.isCancelled, navigationSource(origin) != nil else { return nil }
         // A ready caller still occupies the latest slot until it resumes.
         if pendingRoute?.request != nil { replacePendingRoute(nil) }
-        return await requestAdmittedRoute(route, origin: origin, request: request)
+        let destination = await requestAdmittedRoute(route, origin: origin, request: request)
+        if !isNavigating, acceptedPresentationRequest === request {
+            // A replacement may end after taking down a global without
+            // inserting a successor in its slot.
+            await dismissInactiveBranchModal()
+        }
+        return destination.flatMap { $0.belongs(to: tree) ? $0 : nil }
     }
 
     func waitForNavigation(_ route: any Route, origin: RouteRequestOrigin) async -> Bool {

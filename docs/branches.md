@@ -41,7 +41,7 @@ struct RootView: View {
 
 The model owns one selected value. When connected to a view, the container accepts exactly one `.routing(branch:)` binding owner. Multiple owners report a diagnostic, retain the current selection, and disable selection changes until one remains. Removing a binding retains the model's selection and branch history. Once the scope leaves the live tree, outgoing attachments cannot synchronize or restore its bindings. Plain `.routing()` hosts and branch-content `.routing(branchValue)` modifiers do not own the container's selection.
 
-Switching exclusive branches dismisses any sheet or cover presented from the outgoing branch, including its descendants. Returning to that branch restores the path up to the modal's presenter.
+Switching exclusive branches dismisses sheets and covers declared by the outgoing branch, including their descendants. Returning to that branch restores the path up to the modal's presenter. A presentation declared in [`GlobalMap`](global-routes.md) stays in the foreground across the switch. If an outgoing branch modal hosts a global above it, Departure dismisses the branch modal once the globals it hosts have left, provided its branch is still deselected.
 
 Use branch values representable by the binding's selection type. For example, enum branch values should use a binding to that enum rather than to strings. An incompatible write reports the branch value and both types, rejects activation, and leaves navigation unchanged. Optional bindings can represent their corresponding nonoptional branch values.
 
@@ -54,6 +54,8 @@ await router.branch(AppTab.wallet).present(TransactionRoute())
 ```
 
 Obtaining a branch router leaves selection unchanged. An accepted route activates its branch; rejected requests, missing declarations, and reroutes to common ancestors do not activate the original target. Plain requests discover mapped branches after local and enclosing matches.
+
+If a branch-switching presentation would displace a global, Departure selects the new branch and waits for the global to leave before presenting the requested route. The pending request can still be cancelled or superseded.
 
 When a presentation selects an exclusive branch, `await present(...)` can wait for the branch content and its presenting host to mount. Departure warns after two seconds and continues waiting while the target remains valid. The wait ends if the caller cancels its task, an accepted presentation supersedes it, the target leaves the live tree, or the selection moves away from its branch.
 

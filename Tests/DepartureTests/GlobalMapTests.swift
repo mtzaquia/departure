@@ -327,12 +327,12 @@ struct GlobalMapTests {
     }
 
     @Test(arguments: [false, true], [false, true])
-    func globalCoverUsesTheNearestMountedHost(branchMounted: Bool, hasUnmountedDetail: Bool) async throws {
+    func globalCoverKeepsItsLogicalPresenterWhileTheContainerHostsIt(branchMounted: Bool, hasUnmountedDetail: Bool) async throws {
         let owner = branchFixture(), engine = owner.engine, root = engine.root
         let home = try #require(root.branchScopes["home"])
         let settings = try #require(root.branchScopes["settings"])
         let rootHost = installPresentationHost(root, in: engine)
-        let branchHost = branchMounted ? installPresentationHost(home, in: engine) : nil
+        if branchMounted { installPresentationHost(home, in: engine) }
         if hasUnmountedDetail { await owner.current.present(AppDetail()) }
         let foreground = engine.currentRouteScope
         let originalBranchPath = home.path.scopes.map(ObjectIdentifier.init)
@@ -341,13 +341,11 @@ struct GlobalMapTests {
         await owner.current.present(StartupCover())
         let cover = engine.currentRouteScope
         let presenter = branchMounted ? foreground : root
-        let presenterHost = branchMounted && hasUnmountedDetail
-            ? installPresentationHost(foreground, in: engine)
-            : branchHost ?? rootHost
         #expect(cover.route is StartupCover)
         #expect(cover.presentationOrigin === presenter)
-        #expect(engine.routePresentationBinding(from: presenter, matching: .cover(.fade),
-            hostedBy: presenterHost).wrappedValue?.scope === cover)
+        #expect(engine.routePresentationBinding(from: root, matching: .cover(.fade),
+            hostedBy: rootHost).wrappedValue?.scope === cover)
+        #expect(engine.routePresentation(from: home, matching: .cover(.fade)) == nil)
         #expect(root.activeBranch == AnyHashable("home"))
         let branchPath = branchMounted ? originalBranchPath + [ObjectIdentifier(cover)] : originalBranchPath
         #expect(home.path.scopes.map(ObjectIdentifier.init) == branchPath)
@@ -366,7 +364,7 @@ struct GlobalMapTests {
             GlobalMap { testSheet(testDestination(SecondFactor.self)) }
         }, router: owner) { EmptyView() }
         let home = try #require(root.branchScopes["home"])
-        installPresentationHost(root, in: engine)
+        let rootHost = installPresentationHost(root, in: engine)
         let homeHost = installPresentationHost(home, in: engine)
 
         await owner.current.present(AppModal())
@@ -379,7 +377,7 @@ struct GlobalMapTests {
         #expect(cover.belongs(to: engine.tree))
         #expect(sheet.route is SecondFactor)
         #expect(sheet.presentationOrigin === cover)
-        #expect(engine.routePresentation(from: home, matching: .cover(.slide), hostedBy: homeHost)?.scope === cover)
+        #expect(engine.routePresentation(from: root, matching: .cover(.slide), hostedBy: rootHost)?.scope === cover)
         #expect(engine.routePresentation(from: home, matching: .sheet, hostedBy: homeHost) == nil)
 
         let coverHost = installPresentationHost(cover, in: engine)
@@ -389,7 +387,7 @@ struct GlobalMapTests {
     @Test func globalSheetKeepsAMountingPushOnTheBranchPath() async throws {
         let owner = branchFixture(), engine = owner.engine, root = engine.root
         let home = try #require(root.branchScopes["home"])
-        installPresentationHost(root, in: engine)
+        let rootHost = installPresentationHost(root, in: engine)
         let homeHost = installPresentationHost(home, in: engine)
 
         await owner.current.present(AppDetail())
@@ -405,8 +403,7 @@ struct GlobalMapTests {
         #expect(engine.routePresentation(from: home, matching: .push, hostedBy: homeHost)?.scope === detail)
         #expect(engine.routePresentation(from: home, matching: .sheet, hostedBy: homeHost) == nil)
 
-        let detailHost = installPresentationHost(detail, in: engine)
-        #expect(engine.routePresentation(from: detail, matching: .sheet, hostedBy: detailHost)?.scope === sheet)
+        #expect(engine.routePresentation(from: root, matching: .sheet, hostedBy: rootHost)?.scope === sheet)
         #expect(await owner.current.unwind(from: SecondFactor.self))
         #expect(engine.currentRouteScope === detail)
     }
@@ -578,6 +575,63 @@ struct GlobalMapTests {
         lifetime.completeDismissal(of: ObjectIdentifier(modal), in: engine)
     }
 
+    @Test func globalOverBranchSheetDefersItsDismissalUntilTheLastGlobalLeaves() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") { testSheet(testDestination(AppModal.self)) }
+                Branch("settings") {}
+            }
+            GlobalMap {
+                testCover(testDestination(Lock.self))
+                testSheet(testDestination(SecondFactor.self))
+            }
+        })
+        let root = Router(engine: engine, scope: engine.root)
+        let home = try #require(engine.root.branchScopes["home"])
+        let settings = try #require(engine.root.branchScopes["settings"])
+        await root.branch("home").present(AppModal())
+        let sheet = engine.currentRouteScope
+        var result: String?
+        var sheetDismissals = 0
+        sheet.installHookDeclarations(sourceID: "unlock", hookDeclarations: [
+            UnwindHandler(Lock.self, expecting: String.self) { result = $0 }.declaration
+        ])
+        home.installHookDeclarations(sourceID: "dismiss-sheet", hookDeclarations: [
+            UnwindHandler(AppModal.self) { sheetDismissals += 1 }.declaration
+        ])
+        await root.present(Lock())
+        let lock = engine.currentRouteScope
+        let unwindLock = engine.unwindRouteAction(from: lock)
+        let nativeLock = NativePresentationLifetime()
+        nativeLock.synchronize(.init(scope: lock))
+        nativeLock.didAdmitPresentation(of: ObjectIdentifier(lock))
+        await root.present(SecondFactor())
+        let factor = engine.currentRouteScope
+
+        #expect(await engine.activateBranch("settings", in: engine.root))
+        #expect(engine.routePresentation(from: home, matching: .sheet)?.scope === sheet)
+        #expect(engine.currentRouteScope === factor)
+        #expect(engine.routePhase(for: factor) == .active)
+        #expect(await engine.unwindRouteAction(from: factor)())
+        #expect(engine.currentRouteScope === lock)
+        #expect(engine.routePhase(for: lock) == .active)
+        #expect(engine.routePresentation(from: home, matching: .sheet)?.scope === sheet)
+
+        let unlock = Task { await unwindLock(payload: "unlocked") }
+        for _ in 0..<1000 where lock.belongs(to: engine.tree) { await Task.yield() }
+        #expect(result == "unlocked")
+        #expect(!lock.belongs(to: engine.tree))
+        #expect(sheet.belongs(to: engine.tree))
+        #expect(engine.routePresentation(from: home, matching: .sheet)?.scope === sheet)
+        nativeLock.synchronize(nil)
+        nativeLock.completeDismissal(of: ObjectIdentifier(lock), in: engine)
+        #expect(await unlock.value)
+        #expect(sheetDismissals == 0)
+        #expect(!sheet.belongs(to: engine.tree))
+        #expect(engine.currentRouteScope === settings)
+        #expect(home.path.isEmpty)
+    }
+
     @Test func coveredBranchRequestCanActivateItsTargetAndPresentAnotherGlobal() async {
         let owner = RootRouter()
         _ = WithRouter(routes: RootRouteMap {
@@ -595,14 +649,36 @@ struct GlobalMapTests {
         let lock = owner.engine.currentRouteScope
         await owner.root.branch("settings").present(Outside())
         #expect(owner.engine.root.activeBranch == AnyHashable("settings"))
-        #expect(owner.engine.currentRouteScope.route is Outside)
-        #expect(owner.engine.routePhase(for: lock) == .inactive)
-        // Ordinary branch selection retains the old branch's path. The next
-        // modal request reconciles the shared lane before presenting over Settings.
-        let detail = owner.engine.currentRouteScope
+        let detail = owner.engine.root.branchScopes["settings"]?.path.last
+        #expect(detail?.route is Outside)
+        #expect(owner.engine.currentRouteScope === lock)
+        #expect(owner.engine.routePhase(for: lock) == .active)
         await owner.root.present(SecondFactor())
-        #expect(owner.engine.currentRouteScope.presentationOrigin === detail)
-        #expect(!lock.belongs(to: owner.engine.tree))
+        #expect(owner.engine.currentRouteScope.presentationOrigin === lock)
+        #expect(lock.belongs(to: owner.engine.tree))
+        #expect(await owner.current.unwind(from: Lock.self))
+        #expect(owner.engine.currentRouteScope === detail)
+    }
+
+    @Test func branchPresentationKeepsAGlobalHostedByTheContainer() async throws {
+        let owner = branchFixture(), engine = owner.engine
+        let home = try #require(engine.root.branchScopes["home"])
+        let settings = try #require(engine.root.branchScopes["settings"])
+        installPresentationHost(engine.root, in: engine)
+        installPresentationHost(home, in: engine)
+        #expect(await engine.activateBranch("settings", in: engine.root))
+        await owner.root.present(StartupCover())
+        let cover = engine.currentRouteScope
+        try #require(cover.presentationOrigin === engine.root)
+
+        await owner.root.present(AppDetail())
+        #expect(engine.root.activeBranch == AnyHashable("home"))
+        #expect(home.path.last?.route is AppDetail)
+        #expect(engine.currentRouteScope === cover)
+        #expect(engine.routePhase(for: cover) == .active)
+        #expect(await owner.current.unwind(.current))
+        #expect(engine.currentRouteScope === home.path.last)
+        #expect(settings.path.isEmpty)
     }
 
     @Test(arguments: [false, true])

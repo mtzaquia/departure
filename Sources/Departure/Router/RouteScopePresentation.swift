@@ -22,10 +22,12 @@
 
 final class RouteScopePresentation {
     weak var origin: RouteScope?
+    weak var nativeHost: RouteScope?
     let declaration: AnyRouteDeclaration
 
-    init(origin: RouteScope, declaration: AnyRouteDeclaration) {
+    init(origin: RouteScope, nativeHost: RouteScope, declaration: AnyRouteDeclaration) {
         self.origin = origin
+        self.nativeHost = nativeHost
         self.declaration = declaration
     }
 }

@@ -54,16 +54,28 @@ extension RouteScope {
         return isConcurrent || activeBranch == branch
     }
 
-    func canDrivePresentation(matching presentationKind: RoutePresentationKind) -> Bool {
-        if !presentationKind.isModal {
-            return true
+    var enclosingBranches: [(owner: RouteScope, branch: AnyHashable)] {
+        // A global starts a foreground flow. Its presenter remains in the
+        // ancestry for dismissal and handler lookup.
+        ancestry.prefix { $0.presentationDeclaration?.isGlobal != true }.compactMap { scope in
+            guard let branch = scope.branchID, let owner = scope.parent else { return nil }
+            return (owner, branch)
         }
+    }
 
-        guard let parent else {
-            return true
-        }
+    var participatesInNavigation: Bool {
+        enclosingBranches.allSatisfy { $0.owner.participates(inBranch: $0.branch) }
+    }
 
-        return parent.participates(inBranch: branchID ?? id)
+    var stableModalHost: RouteScope {
+        guard tree?.root.definitions.globals != nil else { return self }
+        let presentingLane = lane
+        // SwiftUI can destroy a tab's presentation modifier on deselection.
+        // Anchor the native modal outside the tab, without moving its route.
+        return enclosingBranches.last { owner, _ in
+            owner.lane === presentingLane && !owner.isConcurrent
+                && owner.isAvailableForPresentation && owner.presentationHostID != nil
+        }?.owner ?? self
     }
 }
 

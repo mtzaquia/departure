@@ -45,24 +45,20 @@ final class RouteScopeReadiness {
                 readiness.continuation = continuation
                 scope.observeReadiness(readiness)
                 for relatedScope in relatedScopes { relatedScope.observeReadiness(readiness) }
-                readiness.observeEligibility()
+                readiness.observeState()
             }
         } onCancel: {
             if cancellable { Task { @MainActor in readiness.finish(false) } }
         }
     }
 
-    private func observeEligibility() {
+    private func observeState() {
         guard isPending else { return }
-        if let eligibility {
-            let eligible = withObservationTracking {
-                eligibility()
-            } onChange: { [weak self] in
-                Task { @MainActor [weak self] in self?.observeEligibility() }
-            }
-            guard eligible else { finish(false); return }
+        withObservationTracking {
+            checkReadiness()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeState() }
         }
-        checkReadiness()
     }
 
     func checkReadiness() {

@@ -79,7 +79,7 @@ extension RouterEngine {
             && source.attachedPresentationDeclaration(presentedBy: match.presentingScope,
                 matching: match.declaration.presentationKind, hostedBy: match.presentationHostID) != nil
         let branchOwner = isCurrent ? source : (match.branchID == nil ? match.presentingScope : match.declaringScope)
-        let activations = match.declaration.isGlobal ? [] : branchActivations(for: branchOwner)
+        let activations = match.declaration.isGlobal ? [] : branchOwner.enclosingBranches
         guard activations.allSatisfy({ canActivateBranch($0.branch, in: $0.owner) }) else { return nil }
         if !isCurrent {
             guard !match.presentingScope.hasConflictingPresentationHosts, tree.declarationIsCurrent(match) else { return nil }
@@ -89,6 +89,8 @@ extension RouterEngine {
         // A no-op keeps the accepted insertion unless the request reveals a
         // different branch. A replacement claims the turn before its first mutation.
         guard !Task.isCancelled else { return nil }
+        let switchesBranch = activations.contains { !$0.owner.participates(inBranch: $0.branch) }
+            || waitsForBranchActivation(for: match)
         if !isCurrent || activations.contains(where: { $0.owner.activeBranch != $0.branch }) {
             acceptPresentationRequest(request)
         }
@@ -104,6 +106,24 @@ extension RouterEngine {
         }
         log.departureDebug(.routeMatched(route: resolvedRoute, match: match))
         log.departureDebug(.routeAcceptedAppend(route: resolvedRoute))
+        if switchesBranch, let global = tree.presentationUnwindPlan(after: match).removedScopes.last(where: {
+            $0.presentationDeclaration?.isGlobal == true
+        }) {
+            if let branch = match.branchID {
+                guard await activateBranch(branch, in: match.declaringScope, request: request) else { return nil }
+            }
+            // A route that would displace the foreground can wait after selecting
+            // its branch. Leave admission available for other routing requests.
+            releasePresentationAdmission(request)
+            let ready = await RouteScopeReadiness.wait(in: global, while: {
+                self.acceptedPresentationRequest === request && self.navigationSource(origin) != nil
+                    && match.presentingScope.belongs(to: self.tree) && match.presentingScope.participatesInNavigation
+            }, until: { !global.belongs(to: self.tree) && !self.isNavigating })
+            guard ready, await canResumePresentation(request),
+                  match.presentingScope.belongs(to: tree), match.presentingScope.participatesInNavigation
+            else { return nil }
+            return await presentResolvedRoute(resolvedRoute, origin: origin, request: request)
+        }
         return await appendRoute(resolvedRoute, after: match, request: request)
     }
 
@@ -149,14 +169,5 @@ extension RouterEngine {
         var presentationPath: RoutePath { presentingScope.routePath }
         var declaringPath: RoutePath { declaringScope.routePath }
         var presentationHostID: RoutePresentationHostID? { presentingScope.presentationHostID }
-    }
-}
-
-extension RouterEngine {
-    func branchActivations(for scope: RouteScope) -> [(owner: RouteScope, branch: AnyHashable)] {
-        scope.ancestry.compactMap { source in
-            guard let branch = source.branchID, let previous = source.previousScopeInTree else { return nil }
-            return (previous, branch)
-        }
     }
 }

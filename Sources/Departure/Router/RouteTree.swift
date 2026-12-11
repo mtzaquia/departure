@@ -90,19 +90,20 @@ final class RouteTree {
         [rootPath] + root.branchPaths()
     }
 
-    var currentModalScope: RouteScope? {
-        var lane = root.lane
-        var foreground: RouteScope?
+    var modalStack: [RouteScope] { Self.modalStack(in: root.lane) }
+
+    static func modalStack(in firstLane: RouteLane) -> [RouteScope] {
+        var lane = firstLane
+        var stack: [RouteScope] = []
         while let modal = lane.modal {
-            // Foreground lookup follows only participating branches.
-            guard modal.ancestry.allSatisfy({ scope in
-                guard let branch = scope.branchID, let owner = scope.previousScopeInTree else { return true }
-                return owner.participates(inBranch: branch)
-            }) else { break }
-            foreground = modal
+            stack.append(modal)
             lane = modal.lane
         }
-        return foreground
+        return stack
+    }
+
+    var currentModalScope: RouteScope? {
+        modalStack.last(where: \.participatesInNavigation)
     }
 
     func rootUnwindPlan() -> UnwindPlan {
@@ -195,7 +196,12 @@ extension RouteTree {
         } else if let previous = match.presentingScope.lane.modal?.previousRouteScope {
             retained.append(previous)
         }
-        if match.presentationPath !== match.declaringPath { retained.append(match.declaringScope) }
+        if match.presentationPath !== match.declaringPath,
+           match.declaringScope.continuation?.presentationDeclaration?.isGlobal != true {
+            // A global can be hosted by the container while its branch mounts.
+            // Navigation on the separate branch path can proceed underneath it.
+            retained.append(match.declaringScope)
+        }
         return UnwindPlan(retaining: retained)
     }
 }

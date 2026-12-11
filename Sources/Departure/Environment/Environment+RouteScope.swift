@@ -163,10 +163,7 @@ extension RouterEngine {
            !routeScope.ancestry.contains(where: { $0 === deepestModal }) {
             return .inactive
         }
-        for scope in routeScope.ancestry {
-            if let branch = scope.branchID, let previous = scope.previousScopeInTree,
-               previous.participates(inBranch: branch) == false { return .inactive }
-        }
+        guard routeScope.participatesInNavigation else { return .inactive }
         return path.owner?.activeLocalScope === routeScope ? .active : .inactive
     }
 }

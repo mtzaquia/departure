@@ -162,6 +162,54 @@ import Testing
         #expect(reopened !== modal)
     }
 
+    @Test(arguments: [false, true], BranchSwitch.allCases)
+    func switchingExclusiveBranchesKeepsGlobalCoverActive(fromDetail: Bool, method: BranchSwitch) async throws {
+        let engine = modalFixture()
+        let router = Router(engine: engine, scope: engine.root)
+        let home = try #require(engine.root.branchScopes["first"])
+        let wallet = try #require(engine.root.branchScopes["second"])
+        let owner = RoutePresentationHostID()
+        let selection = Selection("first")
+        bind(selection, owner: owner, in: engine)
+        if fromDetail { await router.branch("first").present(First()) }
+        let presenter = home.activeLocalScope
+        var received: String?
+        presenter.installHookDeclarations(sourceID: "global-result", hookDeclarations: [
+            UnwindHandler(BranchGlobalCover.self, expecting: String.self) { received = $0 }.declaration
+        ])
+
+        await router.present(BranchGlobalCover())
+        let cover = engine.currentRouteScope
+        try #require(cover.route is BranchGlobalCover)
+        #expect(cover.presentationOrigin === presenter)
+        let captured = Router(engine: engine, scope: cover)
+        let binding = engine.routePresentationBinding(from: presenter, matching: .cover(.slide))
+        #expect(binding.wrappedValue?.scope === cover)
+
+        switch method {
+        case .discovered: await router.present(Second())
+        case .targeted: await router.branch("second").present(Second())
+        case .binding:
+            selection.value = "second"
+            engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        }
+
+        #expect(selection.value == "second")
+        if method != .binding { #expect(wallet.path.last?.route is Second) }
+        #expect(cover.belongs(to: engine.tree))
+        #expect(engine.currentRouteScope === cover)
+        #expect(engine.routePhase(for: cover) == .active)
+        #expect(binding.wrappedValue?.scope === cover)
+
+        await router.present(BranchGlobalCover())
+        #expect(engine.currentRouteScope === cover)
+        #expect(cover.continuation == nil)
+        #expect(await captured.unwind(.current, payload: "unlocked"))
+        #expect(received == "unlocked")
+        #expect(engine.currentRouteScope === wallet.activeLocalScope)
+        #expect(home.activeLocalScope === presenter)
+    }
+
     @Test func successorModalWaitsForBranchDismissalToFinish() async throws {
         let engine = modalFixture()
         let router = Router(engine: engine, scope: engine.root)
@@ -195,6 +243,28 @@ import Testing
         #expect(!engine.isNavigating)
     }
 
+    @Test(arguments: [BranchSwitch.discovered, .targeted])
+    func switchingToPresentAModalWaitsForTheGlobalCover(method: BranchSwitch) async throws {
+        let engine = modalFixture()
+        let router = Router(engine: engine, scope: engine.root)
+        let wallet = try #require(engine.root.branchScopes["second"])
+        await router.present(BranchGlobalCover())
+        let cover = engine.currentRouteScope
+        let requester = method == .targeted ? router.branch("second") : router
+        let request = Task { await requester.present(TransactionRoute()) }
+        defer { request.cancel() }
+        for _ in 0..<1000 where engine.root.activeBranch != AnyHashable("second") { await Task.yield() }
+
+        #expect(engine.root.activeBranch == AnyHashable("second"))
+        #expect(engine.currentRouteScope === cover)
+        #expect(wallet.path.isEmpty)
+        try #require(cover.belongs(to: engine.tree))
+        #expect(await engine.unwindRouteAction(from: cover)())
+        await request.value
+        #expect(engine.currentRouteScope.route is TransactionRoute)
+        #expect(engine.currentRouteScope === wallet.path.last)
+    }
+
     @Test(arguments: [false, true])
     func selectionRetainsAModalWhenItsPresenterStillParticipates(concurrent: Bool) async throws {
         let engine = modalFixture(concurrent: concurrent)
@@ -221,6 +291,7 @@ import Testing
         let modal = testDestination(LoginRoute.self)
         let modalChild = testDestination(HomeDetailRoute.self)
         return RouterEngine(routes: RootRouteMap {
+            GlobalMap { testCover(testDestination(BranchGlobalCover.self)) }
             testSheet(testDestination(SettingsRoute.self))
             Branches(concurrent: concurrent) {
                 Branch("first") {
@@ -260,3 +331,4 @@ import Testing
 }
 private struct First: Route, Equatable {}
 private struct Second: Route, Equatable {}
+private struct BranchGlobalCover: Route, Equatable {}

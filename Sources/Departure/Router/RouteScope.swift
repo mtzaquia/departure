@@ -55,6 +55,7 @@ final class RouteScope: Identifiable {
     @ObservationIgnored private(set) var definitions: RouteDefinitions
     @ObservationIgnored var branchContainer: BranchContainerState?
     @ObservationIgnored var branchScopes = OrderedStorage<AnyHashable, RouteScope>()
+    @ObservationIgnored var isPendingBranchDismissal = false
 
     // Physical facts belong to the scope; current projections are derived from them.
     private struct Host {
@@ -203,6 +204,7 @@ extension RouteScope {
                      "A destination's presentation is fixed before it enters navigation state.")
         presentation = RouteScopePresentation(
             origin: origin,
+            nativeHost: declaration.presentationKind.isModal ? origin.stableModalHost : origin,
             declaration: declaration
         )
     }
@@ -308,7 +310,12 @@ extension RouteScope {
 
     func presentationStyles(hostedBy id: RoutePresentationHostID, automaticPushIsReady: Bool) -> Set<RoutePresentationKind> {
         guard presentationHostID == id else { return [] }
-        var styles = definitions.presentationStyles.union(tree?.root.definitions.globals?.presentationStyles ?? [])
+        let globals = tree?.root.definitions.globals
+        var styles = definitions.presentationStyles.union(globals?.presentationStyles ?? [])
+        if globals != nil, branchContainer != nil, !isConcurrent {
+            // A branch sheet can become the native presenter of a global.
+            styles.formUnion([.sheet, .cover(.slide), .cover(.fade)])
+        }
         if routingHosts[id]?.automatic == true && !automaticPushIsReady { styles.remove(.push) }
         return styles
     }

@@ -17,7 +17,7 @@ await router.unwind(.nearestModal)
 
 Modal and route-type lookup follow the captured source's navigation ancestry. Use `.nearestModal` to dismiss a sheet or cover from the root of a column inside it.
 
-A global route uses ordinary captured dismissal. A captured ancestor action can remove the global and its descendants. The permanent application root cannot be dismissed.
+A global route uses ordinary captured dismissal. Its captured action stays valid across exclusive branch switches and still delivers results through its original unwind ancestry. Dismissing the global reveals the selected branch. A captured ancestor action can remove the global and its descendants. The permanent application root cannot be dismissed.
 
 `unwind` returns whether the request was accepted and finishes after native teardown. Await it before continuing a flow. If the unwind removes the requesting destination, obtain a fresh router from the owning `RootRouter` for the next presentation:
 
@@ -105,7 +105,7 @@ await unwindRoute(payload: SaveResult.saved)
 
 SwiftUI’s `dismiss()` follows the same payload-free unwind path and triggers a matching handler.
 
-Handlers report explicit unwind or dismissal requests, including native Back. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations.
+Handlers report explicit unwind or dismissal requests, including native Back. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations. The automatic dismissal of a branch's modal after deselection also leaves handlers uncalled.
 
 Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. If the handler suspends to do asynchronous work, the unwind can finish before that work completes. A presentation requested by the handler waits for unwind completion, then checks whether its captured source is still live and whether the route has an eligible declaration.
 
