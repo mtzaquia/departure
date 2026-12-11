@@ -433,13 +433,19 @@ extension RouterEngine {
         notifying source: RouteScope? = nil,
         payload: Any? = nil,
         in targetScope: RouteScope? = nil,
+        registeredDelivery: RouteScope.UnwindHandlerDelivery? = nil,
         isNativeDismissal: Bool = false,
         logsCompletion: Bool = false
     ) async -> Bool {
         defer { finishNavigationOperation(operation) }
         if case .preparingUnwind = operation.stage {
-            guard let source else { return false }
-            await deliverUnwindHandlers(for: source, payload: payload, in: targetScope, removing: operation.removedScopes)
+            guard let source, isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
+            let delivery = registeredDelivery ?? beginUnwindHandlerDelivery(for: source, payload: payload,
+                in: targetScope, removing: operation.removedScopes)
+            defer {
+                if let delivery { source.releaseUnwindHandlerDelivery(delivery) }
+            }
+            if let delivery { await delivery.entry.value }
             // Native dismissal must reconcile even if the source left navigation
             // during notification. Explicit commands still require a live caller.
             guard isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
@@ -510,40 +516,38 @@ extension RouterEngine {
         return presentations
     }
 
-    func deliverUnwindHandlers(
+    func beginUnwindHandlerDelivery(
         for sourceScope: RouteScope,
         payload: Any?,
         in targetScope: RouteScope?,
         removing removedScopes: [RouteScope]
-    ) async {
-        guard removedScopes.isEmpty == false else {
-            return
-        }
-
+    ) -> RouteScope.UnwindHandlerDelivery? {
         guard let sourceRoute = sourceScope.route,
               let match = unwindHandlerBinding(for: sourceScope, payload: payload, in: targetScope, removing: removedScopes)?.declaration
         else {
-            return
+            return nil
         }
 
-        if let entry = sourceScope.unwindHandlerDeliveries[match.scope.id] {
-            await entry.value
-            return
+        let key = RouteScope.UnwindHandlerDelivery.Key(receiver: ObjectIdentifier(match.scope), hook: match.identity)
+        if let delivery = sourceScope.unwindHandlerDeliveries[key] {
+            delivery.participants += 1
+            return delivery
         }
 
-        let entry = Task { @MainActor in
+        let entry = Task { @MainActor [weak sourceScope] in
             await withCheckedContinuation { started in
-                Task { @MainActor in
+                Task { @MainActor [weak sourceScope] in
                     // The callback enters before the entry task resumes. Every
                     // unwind sharing this delivery waits for that same boundary.
                     started.resume()
-                    guard self.tree.routePath(containing: match.scope) != nil else { return }
+                    guard sourceScope?.belongs(to: self.tree) == true, match.scope.belongs(to: self.tree) else { return }
                     await match.handler.invoke(sourceRoute, payload, match.scope.id)
                 }
             }
         }
-        sourceScope.unwindHandlerDeliveries[match.scope.id] = entry
-        await entry.value
+        let delivery = RouteScope.UnwindHandlerDelivery(key: key, entry: entry)
+        sourceScope.unwindHandlerDeliveries[key] = delivery
+        return delivery
     }
 
     private func unwindHandlerBinding(
@@ -551,6 +555,7 @@ extension RouterEngine {
     ) -> DeclarationBinding<RouteScope.UnwindHandlerMatch>? {
         guard let route = sourceScope.route, tree.routePath(containing: sourceScope) != nil else { return nil }
         let removed = Set(removedScopes.map(ObjectIdentifier.init))
+        guard removed.contains(ObjectIdentifier(sourceScope)) else { return nil }
         return targetScope?.firstUnwindHandlerBinding(for: type(of: route), payload: payload,
             in: tree, excluding: removed)
     }
@@ -658,22 +663,31 @@ extension RouterEngine {
     func performPresentationDismissalUnwind(for sourceScope: RouteScope, in targetScope: RouteScope?, plan: RouteTree.UnwindPlan) {
         guard !plan.removedScopes.isEmpty else { applyUnwindPlan(plan); return }
         let operation = beginNavigationOperation(plan: plan)
-        // Without a callback, native write-back can commit in this call stack.
-        // With a callback, use the same before-commit boundary as explicit unwind.
-        let hasHandler = unwindHandlerBinding(for: sourceScope, payload: nil, in: targetScope, removing: operation.removedScopes)?.declaration != nil
-        if !hasHandler { commitNavigationOperation(operation) }
+        // Register before scheduling so an overlapping explicit unwind can
+        // finish its own commit decision without releasing the shared entry.
+        let delivery = beginUnwindHandlerDelivery(for: sourceScope, payload: nil, in: targetScope,
+            removing: operation.removedScopes)
+        if delivery == nil { commitNavigationOperation(operation) }
         Task { @MainActor in
-            await performPlannedUnwind(operation, notifying: sourceScope, in: targetScope,
-                isNativeDismissal: true, logsCompletion: hasHandler)
+            await performPlannedUnwind(operation, notifying: sourceScope, registeredDelivery: delivery,
+                isNativeDismissal: true, logsCompletion: delivery != nil)
         }
     }
 
+}
+
+extension RouteScope {
+    func releaseUnwindHandlerDelivery(_ delivery: UnwindHandlerDelivery) {
+        delivery.participants -= 1
+        if delivery.participants == 0 { unwindHandlerDeliveries[delivery.key] = nil }
+    }
 }
 
 private extension RouteScope {
     struct UnwindHandlerMatch {
         let handler: AnyUnwindHandler
         let scope: RouteScope
+        let identity: HookDeclarationIdentity
     }
 
     func firstUnwindHandlerBinding(for routeType: any Route.Type, payload: Any?, in tree: RouteTree,
@@ -682,8 +696,9 @@ private extension RouteScope {
         for currentScope in ancestry {
             if !removed.contains(ObjectIdentifier(currentScope)),
                let binding = currentScope.unwindHandlerBinding(for: routeType, payload: payload, in: tree) {
-                guard let handler = binding.declaration?.unwindHandler(for: routeType) else { return .conflict }
-                return .declared(UnwindHandlerMatch(handler: handler, scope: currentScope))
+                guard let declaration = binding.declaration,
+                      let handler = declaration.unwindHandler(for: routeType) else { return .conflict }
+                return .declared(UnwindHandlerMatch(handler: handler, scope: currentScope, identity: declaration.identity))
             }
         }
 

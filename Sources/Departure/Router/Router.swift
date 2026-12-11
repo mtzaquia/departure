@@ -142,8 +142,8 @@ public struct Router: Equatable {
 
     /// Resets navigation in the navigation tree, retaining the application root.
     ///
-    /// The captured source must be live. Waits for native teardown
-    /// and uses the source route for matching unwind-handler delivery.
+    /// The captured source must be live. Waits for native teardown and notifies a matching
+    /// unwind handler when the reset removes the requesting route.
     /// - Returns: Whether the reset was accepted. An empty tree or removed source returns `false`.
     @discardableResult
     public func resetToRoot() async -> Bool {
@@ -151,11 +151,11 @@ public struct Router: Equatable {
         return await engine.resetToRoot(origin: origin)
     }
 
-    /// Resets the navigation tree to its root and delivers a payload to a matching ``UnwindHandler``.
+    /// Resets the navigation tree to its root and delivers a payload when the requesting route is removed.
     ///
     /// Retains the application root, and waits for native teardown.
     /// The captured source must remain live until commit.
-    /// - Parameter payload: The value delivered for the requesting source route.
+    /// - Parameter payload: The value delivered to a matching ``UnwindHandler`` for the requesting route.
     /// - Returns: Whether the reset was accepted. An empty tree or removed source returns `false`.
     @discardableResult
     public func resetToRoot<Payload>(payload: Payload) async -> Bool {

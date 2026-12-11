@@ -29,6 +29,33 @@ import Testing
         #expect(engine.tree.rootPath.isEmpty)
     }
 
+    @Test func resetFromAnInactivePushNotifiesOnlyWhenThatPushIsLaterUnwound() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") { testPush(testDestination(HomeDetailRoute.self)) }
+                Branch("wallet") { testPush(testDestination(SettingsRoute.self)) }
+            }
+        })
+        var payloads: [String] = []
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(HomeDetailRoute.self, expecting: String.self) { payloads.append($0) }.declaration
+        ])
+        let root = Router(engine: engine, scope: engine.root)
+        await root.branch("home").present(HomeDetailRoute())
+        let homePush = try #require(engine.root.branchScopes["home"]?.path.last)
+        await root.branch("wallet").present(SettingsRoute())
+        let walletPush = try #require(engine.root.branchScopes["wallet"]?.path.last)
+        let scoped = Router(engine: engine, scope: homePush)
+        #expect(await scoped.resetToRoot(payload: "reset"))
+        #expect(homePush.belongs(to: engine.tree))
+        #expect(!walletPush.belongs(to: engine.tree))
+        #expect(payloads.isEmpty)
+
+        #expect(await scoped.unwind(.current, payload: "saved"))
+        #expect(!homePush.belongs(to: engine.tree))
+        #expect(payloads == ["saved"])
+    }
+
     #if DEBUG
     @Test func logIdentifiesResetRatherThanADismissalTarget() {
         let event = DepartureLogEvent.resetToRootRequested

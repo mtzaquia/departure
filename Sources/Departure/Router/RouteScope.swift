@@ -30,6 +30,22 @@ import AppKit
 
 @Observable
 final class RouteScope: Identifiable {
+    final class UnwindHandlerDelivery {
+        struct Key: Hashable {
+            let receiver: ObjectIdentifier
+            let hook: HookDeclarationIdentity
+        }
+
+        let key: Key
+        let entry: Task<Void, Never>
+        var participants = 1
+
+        init(key: Key, entry: Task<Void, Never>) {
+            self.key = key
+            self.entry = entry
+        }
+    }
+
     @ObservationIgnored var id: AnyHashable
 
     @ObservationIgnored let route: (any Route)?
@@ -67,8 +83,7 @@ final class RouteScope: Identifiable {
     @ObservationIgnored private var host: Host?
     @ObservationIgnored private var routingHosts = OrderedStorage<RoutePresentationHostID, RoutingHost>()
     @ObservationIgnored private var hookSources: [AnyHashable: [AnyHookDeclaration]] = [:]
-    // Overlapping unwinds share callback entry per receiving scope ID for this route instance.
-    @ObservationIgnored var unwindHandlerDeliveries: [AnyHashable: Task<Void, Never>] = [:]
+    @ObservationIgnored var unwindHandlerDeliveries: [UnwindHandlerDelivery.Key: UnwindHandlerDelivery] = [:]
     @ObservationIgnored private var attachments: [WeakAttachment] = []
     @ObservationIgnored private var readinessWaits: [WeakReadiness] = []
     @ObservationIgnored private(set) var hasEverInstalled = false

@@ -565,6 +565,90 @@ struct UnwindHookTests {
         #expect(router.tree.rootPath.count == 1)
     }
 
+    @Test func cancelledUnwindCanRetryWhileTheFirstHandlerBodyIsSuspended() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testPush(testDestination(SettingsRoute.self))
+        })
+        let recorder = UnwindRecorder()
+        defer { recorder.release() }
+        var firstAttempt: Task<Bool, Never>?
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(SettingsRoute.self, expecting: String.self) { payload in
+                recorder.payloads.append(payload)
+                if payload == "draft" {
+                    firstAttempt?.cancel()
+                    await recorder.waitForRelease()
+                    recorder.events.append("draft finished")
+                }
+            }.declaration
+        ])
+        await engine.present(SettingsRoute())
+        let source = try #require(engine.tree.rootPath.last)
+        let scoped = Router(engine: engine, scope: source)
+
+        let attempt = Task { await scoped.unwind(.current, payload: "draft") }
+        firstAttempt = attempt
+        #expect(await attempt.value == false)
+        #expect(source.belongs(to: engine.tree))
+        #expect(source.unwindHandlerDeliveries.isEmpty)
+        #expect(recorder.payloads == ["draft"])
+
+        #expect(await scoped.unwind(.current, payload: "saved"))
+        #expect(engine.tree.rootPath.isEmpty)
+        #expect(source.unwindHandlerDeliveries.isEmpty)
+        #expect(recorder.payloads == ["draft", "saved"])
+        #expect(recorder.events.isEmpty)
+        recorder.release()
+        await recorder.waitForEventCount(1)
+        #expect(recorder.events == ["draft finished"])
+    }
+
+    @Test func handlerEntryUsesTheReceiverInstanceAndMatchedPayloadKey() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testPush(testDestination(SettingsRoute.self)) {
+                testSheet(testDestination(LoginRoute.self))
+            }
+        })
+        let recorder = UnwindRecorder()
+        await engine.present(SettingsRoute())
+        let parent = try #require(engine.tree.rootPath.last)
+        parent.id = engine.root.id
+        parent.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(LoginRoute.self, expecting: String.self) { recorder.events.append("parent \($0)") }.declaration,
+            UnwindHandler(LoginRoute.self, expecting: Int.self) { recorder.events.append("parent \($0)") }.declaration
+        ])
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(LoginRoute.self, expecting: String.self) { recorder.events.append("root \($0)") }.declaration
+        ])
+        await engine.present(LoginRoute())
+        let source = try #require(engine.tree.rootPath.last)
+        let local = RouteTree.UnwindPlan(retaining: [parent])
+        let reset = engine.tree.rootUnwindPlan()
+
+        let first = try #require(engine.beginUnwindHandlerDelivery(for: source,
+            payload: "draft", in: parent, removing: local.removedScopes))
+        let duplicate = try #require(engine.beginUnwindHandlerDelivery(for: source,
+            payload: "unused", in: parent, removing: local.removedScopes))
+        let differentHook = try #require(engine.beginUnwindHandlerDelivery(for: source,
+            payload: 42, in: parent, removing: local.removedScopes))
+        let differentReceiver = try #require(engine.beginUnwindHandlerDelivery(for: source,
+            payload: "saved", in: engine.root, removing: reset.removedScopes))
+        #expect(first === duplicate)
+        #expect(source.unwindHandlerDeliveries.count == 3)
+
+        await first.entry.value
+        await differentHook.entry.value
+        await differentReceiver.entry.value
+        #expect(recorder.events.sorted() == ["parent 42", "parent draft", "root saved"])
+        source.releaseUnwindHandlerDelivery(first)
+        #expect(source.unwindHandlerDeliveries.count == 3)
+        source.releaseUnwindHandlerDelivery(duplicate)
+        #expect(source.unwindHandlerDeliveries.count == 2)
+        source.releaseUnwindHandlerDelivery(differentHook)
+        source.releaseUnwindHandlerDelivery(differentReceiver)
+        #expect(source.unwindHandlerDeliveries.isEmpty)
+    }
+
     @Test func routerUnwindDoesNotWaitForAsyncHandlerBody() async {
         let router = RouterEngine()
         let parentScope = RouteScope(id: RootRoute().id, route: RootRoute())
@@ -758,9 +842,39 @@ struct UnwindHookTests {
         router.routeScopeDidLeaveView(dismissedScope)
         _ = await unwindTask.value
         await recorder.waitForEventCount(1)
-        await Task.yield()
+        await waitUntil { !router.isNavigating }
 
         #expect(recorder.events == ["handler"])
+        #expect(dismissedScope.unwindHandlerDeliveries.isEmpty)
+    }
+
+    @Test func nativeDismissalSharesTheEntryWhenTheExplicitAttemptCancels() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testSheet(testDestination(LoginRoute.self))
+        })
+        await engine.present(LoginRoute())
+        let source = try #require(engine.tree.rootPath.last)
+        let scoped = Router(engine: engine, scope: source)
+        var calls = 0
+        var explicit: Task<Bool, Never>?
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(LoginRoute.self) {
+                calls += 1
+                if calls == 1 {
+                    explicit?.cancel()
+                    engine.nativePresentationDidDismiss(source)
+                    #expect(source.unwindHandlerDeliveries.values.first?.participants == 2)
+                }
+            }.declaration
+        ])
+
+        let attempt = Task { await scoped.unwind(.current) }
+        explicit = attempt
+        #expect(await attempt.value == false)
+        await waitUntil { !engine.isNavigating }
+        #expect(engine.tree.rootPath.isEmpty)
+        #expect(calls == 1)
+        #expect(source.unwindHandlerDeliveries.isEmpty)
     }
 
     @Test func repeatedRouteInstancesDeliverIndependently() async throws {

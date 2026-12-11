@@ -85,7 +85,7 @@ await router.resetToRoot(payload: SaveResult.saved)
 
 A reset includes global presentations. Reset is a router command; it is not an `@UnwindRoute` policy.
 
-The captured source must be live. Empty navigation and removed sources return `false`. Accepted resets use the requesting source route for unwind-handler matching and finish after native teardown.
+The captured source must be live. Empty navigation and removed sources return `false`. A reset uses the requesting route for unwind-handler matching only when it removes that route. Accepted resets finish after native teardown.
 
 Reset removes every branch owned by a removed container. Inactive pushes survive only in branches owned by the retained application root.
 
@@ -108,6 +108,8 @@ SwiftUI’s `dismiss()` follows the same payload-free unwind path and triggers a
 Handlers report explicit unwind or dismissal requests, including native Back. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations.
 
 Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. The handler may start asynchronous work; the unwind continues once it suspends and does not wait for that work to finish. A presentation requested by the handler waits for unwind completion and then rechecks its captured source and routing rules. A follow-up presentation proceeds only if the resulting phase and protection rules permit it.
+
+Overlapping requests that match the same handler for the same outgoing route share one callback entry. If an unwind is cancelled after its handler starts, a later retry can notify the handler again.
 
 Handlers are found from the surviving landing scope toward the application root. Only the first matching handler receives the notification and payload. A surviving inactive scope may receive notification; a follow-up request still checks protection.
 
