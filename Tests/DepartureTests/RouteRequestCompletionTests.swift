@@ -19,6 +19,7 @@ struct RouteRequestCompletionTests {
         let request = Task { await engine.requestRouteWhenReady(SettingsRoute(), origin: origin) }
         for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
         let operation = try #require(engine.pendingRoute?.operation)
+        #expect(engine.branchHostWaitWarning(for: operation)?.privateBranchValue == AnyHashable("second"))
 
         // didMoveToWindow/updateUIView are part of SwiftUI's current render pass.
         // Arrival must wake staging, without modifying the rendered path inline.
@@ -27,18 +28,91 @@ struct RouteRequestCompletionTests {
         engine.hostDidAttach(branch, view: nil, id: hostID)
         #expect(branch.path.isEmpty)
         #expect(engine.pendingRoute?.operation === operation)
+        #expect(engine.branchHostWaitWarning(for: operation) == nil)
 
         if detachBeforeResume {
             engine.hostDidDetach(branch, id: hostID)
             for _ in 0..<20 { await Task.yield() }
             #expect(branch.path.isEmpty)
             #expect(engine.pendingRoute?.operation === operation)
+            #expect(engine.branchHostWaitWarning(for: operation) != nil)
             engine.hostDidAttach(branch, view: nil, id: hostID)
         }
 
         #expect(await request.value === branch.path.last)
         #expect(branch.path.count == 1)
         #expect(engine.pendingRoute == nil)
+        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func leavingTheTargetBranchCompletesItsPendingPresentation(switchAncestor: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("outer") {
+                    Branches {
+                        Branch("first") {}
+                        Branch("second") { testPush(destination(SettingsRoute.self)) }
+                    }
+                }
+                Branch("other") {}
+            }
+        })
+        let outer = try #require(engine.root.branchScopes["outer"])
+        let branch = try #require(outer.branchScopes["second"])
+        engine.routeScopeDidInstallInView(outer)
+        let router = Router(engine: engine, scope: outer).branch("second")
+        let request = Task { await router.present(SettingsRoute()) }
+        defer { request.cancel() }
+        for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingRoute?.operation)
+        #expect(outer.activeBranch == AnyHashable("second"))
+
+        let selected = switchAncestor
+            ? await engine.activateBranch("other", in: engine.root)
+            : await engine.activateBranch("first", in: outer)
+        #expect(selected)
+        try #require(engine.pendingRoute == nil)
+        await request.value
+        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+
+        if switchAncestor { #expect(await engine.activateBranch("outer", in: engine.root)) }
+        #expect(await engine.activateBranch("second", in: outer))
+        engine.routeScopeDidInstallInView(branch)
+        engine.resumePendingRoute(for: "second", in: outer)
+        #expect(branch.path.isEmpty)
+    }
+
+    @Test func removingTheBranchContainerCompletesItsPendingPresentation() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testPush(destination(HomeDetailRoute.self)) {
+                Branches {
+                    Branch("first") {}
+                    Branch("second") { testPush(destination(SettingsRoute.self)) }
+                }
+            }
+        })
+        await engine.present(HomeDetailRoute())
+        let container = try #require(engine.tree.rootPath.last)
+        let branch = try #require(container.branchScopes["second"])
+        engine.routeScopeDidInstallInView(container)
+        defer { engine.routeScopeDidLeaveView(container) }
+        let router = Router(engine: engine, scope: container)
+        let request = Task { await router.branch("second").present(SettingsRoute()) }
+        defer { request.cancel() }
+        for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingRoute?.operation)
+
+        let unwind = Task { await router.unwind(.current) }
+        for _ in 0..<1000 where container.belongs(to: engine.tree) { await Task.yield() }
+        try #require(!container.belongs(to: engine.tree))
+        try #require(engine.pendingRoute == nil)
+        await request.value
+        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+
+        engine.routeScopeDidLeaveView(container)
+        #expect(await unwind.value)
+        #expect(branch.path.isEmpty)
     }
 
     @Test(arguments: [false, true])

@@ -55,6 +55,8 @@ await router.branch(AppTab.wallet).present(TransactionRoute())
 
 Obtaining a branch router leaves selection unchanged. An accepted route activates its branch; rejected requests, missing declarations, and reroutes to common ancestors do not activate the original target. Plain requests discover mapped branches after local and enclosing matches.
 
+When a presentation selects an exclusive branch, `await present(...)` can wait for the branch content and its presenting host to mount. Departure warns after two seconds and continues waiting while the target remains valid. The wait ends if the caller cancels its task, an accepted presentation supersedes it, the target leaves the live tree, or the selection moves away from its branch.
+
 A branch router belongs to its enclosing container, so it survives dismissal of the requesting destination. Removing that container makes it inactive. Chained `branch(...)` calls address mapped nested containers. An explicit target does not search sibling branches.
 
 ## Keep concurrent columns

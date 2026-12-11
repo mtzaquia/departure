@@ -118,7 +118,19 @@ extension RouterEngine {
                     if !Task.isCancelled { log.departureDebug(.routeAppendSuperseded(route: route)) }
                 }
             }
-            if isPendingPresentation(operation) { releasePresentationAdmission(request) }
+            let hostWarning: Task<Void, Never>?
+            if isPendingPresentation(operation) {
+                releasePresentationAdmission(request)
+                hostWarning = Task { [weak self, weak operation] in
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    if let operation, let warning = self?.branchHostWaitWarning(for: operation) {
+                        log.departureWarning(warning)
+                    }
+                }
+            } else {
+                hostWarning = nil
+            }
+            defer { hostWarning?.cancel() }
             let destination = await operation.waitForPresentation()
             return !Task.isCancelled ? destination : nil
         } onCancel: {
@@ -133,7 +145,9 @@ extension RouterEngine {
               presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
         let match = presentation.match
         let waitsForBranchActivation = waitsForBranchActivation(for: match)
-        guard await activateBranch(for: match, request: request) else { operation.discardPresentation(); return }
+        guard await activateBranch(for: match, request: request),
+              !waitsForBranchActivation || canContinueBranchPresentation(from: match.presentingScope)
+        else { operation.discardPresentation(); return }
         appendOrPendRoute(operation, waitsForBranchActivation: waitsForBranchActivation)
     }
 
@@ -329,8 +343,7 @@ extension RouterEngine {
               let branchScope = declaringScope.branchScopes[branch] else { return }
         // A selected tab can retain its registration while its native views are disconnected.
         // Keep the existing selection turn, then wait for the actual presenting host's arrival.
-        if declaringScope.hasEverInstalled,
-           (!branchScope.isAvailableForPresentation || !presentation.match.presentingScope.isAvailableForPresentation) { return }
+        if needsBranchPresentationHost(branchScope, for: presentation.match) { return }
 
         guard takePendingPresentation(operation) else { return }
         guard presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
@@ -338,6 +351,33 @@ extension RouterEngine {
         let plan = tree.presentationUnwindPlan(after: presentation.match)
         applyUnwindPlan(plan)
         appendOrPendRoute(operation)
+    }
+
+    func discardInvalidBranchPresentation() {
+        guard let operation = pendingRoute?.operation,
+              case let .awaitingHost(presentation) = operation.stage,
+              !canContinueBranchPresentation(from: presentation.match.presentingScope) else { return }
+        cancelPendingPresentation(operation)
+    }
+
+    func branchHostWaitWarning(for operation: NavigationOperation) -> DepartureWarningEvent? {
+        guard isPendingPresentation(operation),
+              case let .awaitingHost(presentation) = operation.stage,
+              let branch = presentation.match.branchID,
+              let branchScope = presentation.match.declaringScope.branchScopes[branch],
+              needsBranchPresentationHost(branchScope, for: presentation.match) else { return nil }
+        return .branchPresentationWaitingForHost(routeType: type(of: presentation.route),
+            branch: branch, container: presentation.match.declaringScope)
+    }
+
+    private func canContinueBranchPresentation(from scope: RouteScope) -> Bool {
+        scope.belongs(to: tree)
+            && branchActivations(for: scope).allSatisfy { $0.owner.participates(inBranch: $0.branch) }
+    }
+
+    private func needsBranchPresentationHost(_ branch: RouteScope, for match: ResolvedRouteTarget) -> Bool {
+        match.declaringScope.hasEverInstalled
+            && (!branch.isAvailableForPresentation || !match.presentingScope.isAvailableForPresentation)
     }
 
     func applyUnwindPlan(_ plan: RouteTree.UnwindPlan) {

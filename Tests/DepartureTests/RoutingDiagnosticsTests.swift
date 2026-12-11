@@ -54,6 +54,16 @@ import Testing
         #expect(event.privateBranchValue == AnyHashable("private branch identifier"))
     }
 
+    @Test func waitingForBranchHostIdentifiesTheRouteAndKeepsTheBranchValuePrivate() {
+        let engine = RouterEngine()
+        let event = DepartureWarningEvent.branchPresentationWaitingForHost(
+            routeType: SettingsRoute.self, branch: "private branch identifier", container: engine.root)
+        #expect(event.renderedMessage ==
+            "[branch] ⏳ still waiting to present SettingsRoute in a String branch in the application root. "
+            + "Check that the branch content mounts with .routing(branchValue) and that its presentation host is available.")
+        #expect(event.privateBranchValue == AnyHashable("private branch identifier"))
+    }
+
     @Test(arguments: [false, true])
     func unmatchedTypedPayloadProducesAWarningEvenWithAPayloadFreeHandler(hasPayloadFreeHandler: Bool) async throws {
         let engine = RouterEngine(routes: RootRouteMap {

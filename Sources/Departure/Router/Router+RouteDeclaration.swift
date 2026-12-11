@@ -153,7 +153,7 @@ extension RouterEngine {
 }
 
 extension RouterEngine {
-    private func branchActivations(for scope: RouteScope) -> [(owner: RouteScope, branch: AnyHashable)] {
+    func branchActivations(for scope: RouteScope) -> [(owner: RouteScope, branch: AnyHashable)] {
         scope.ancestry.compactMap { source in
             guard let branch = source.branchID, let previous = source.previousScopeInTree else { return nil }
             return (previous, branch)

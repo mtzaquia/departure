@@ -148,6 +148,7 @@ extension RouterEngine {
         routeGraphMutationDepth -= 1
 
         if routeGraphMutationDepth == 0 {
+            discardInvalidBranchPresentation()
             ios17NavigationStackPushWorkaround?.routeGraphDidMutate(in: self)
             #if DEBUG
             tree.validateInvariants()

@@ -65,12 +65,15 @@ enum DepartureWarningEvent {
     case branchTargetMissing(branch: AnyHashable, container: RouteScope)
     case branchContainerMissing(branch: AnyHashable, source: RouteScope)
     case branchRoutingTargetMissing(branch: AnyHashable, parent: RouteScope)
+    case branchPresentationWaitingForHost(routeType: any Route.Type, branch: AnyHashable, container: RouteScope)
     case unwindRouteTargetMissing(target: RouterEngine.UnwindSelection)
     case unwindPayloadUnhandled(routeType: any Route.Type, payloadType: Any.Type)
 
     var renderedMessage: String {
         let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
-        let marker = "⊘"
+        let marker: String
+        if case .branchPresentationWaitingForHost = self { marker = "⏳" }
+        else { marker = "⊘" }
         return "[\(category)]\(trace) \(marker) \(message)"
     }
 
@@ -78,7 +81,8 @@ enum DepartureWarningEvent {
         switch self {
         case let .branchTargetMissing(branch, _),
              let .branchContainerMissing(branch, _),
-             let .branchRoutingTargetMissing(branch, _):
+             let .branchRoutingTargetMissing(branch, _),
+             let .branchPresentationWaitingForHost(_, branch, _):
             return branch
         default:
             return nil
@@ -89,7 +93,8 @@ enum DepartureWarningEvent {
         switch self {
         case .pushHostOutsideNavigationStack: "route"
         case .routeDroppedNoDeclaration: "route"
-        case .branchTargetMissing, .branchContainerMissing, .branchRoutingTargetMissing: "branch"
+        case .branchTargetMissing, .branchContainerMissing, .branchRoutingTargetMissing,
+             .branchPresentationWaitingForHost: "branch"
         case .unwindRouteTargetMissing, .unwindPayloadUnhandled: "unwind"
         }
     }
@@ -111,6 +116,10 @@ enum DepartureWarningEvent {
         case let .branchRoutingTargetMissing(branch, parent):
             return ".routing(_:) found no \(String(describing: type(of: branch.base))) branch in "
                 + "\(branchScopeName(parent)), so content inherits its parent scope"
+        case let .branchPresentationWaitingForHost(routeType, branch, container):
+            return "still waiting to present \(departureDebugName(for: routeType)) in a "
+                + "\(String(describing: type(of: branch.base))) branch in \(branchScopeName(container)). "
+                + "Check that the branch content mounts with .routing(branchValue) and that its presentation host is available."
         case let .unwindRouteTargetMissing(target):
             let description = switch target {
             case .policy(.current): "a live destination"

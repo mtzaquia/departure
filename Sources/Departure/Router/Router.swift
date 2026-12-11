@@ -93,6 +93,11 @@ public struct Router: Equatable {
     /// A newer request can resolve while an accepted presentation waits for native
     /// teardown or its presenting host. Departure checks source lifetime and route
     /// eligibility again before committing the newer request.
+    ///
+    /// A newly selected exclusive branch can wait for its presenting host without
+    /// a timeout. The wait ends if the host becomes available, the task is cancelled,
+    /// a newer presentation supersedes the request, or the target leaves the live tree
+    /// or stops participating in its exclusive branch.
     /// - Parameter route: The route to resolve and present.
     public func present(_ route: any Route) async {
         guard let engine else { return }

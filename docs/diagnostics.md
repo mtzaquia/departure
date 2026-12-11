@@ -68,6 +68,7 @@ The following warnings also appear independently of the debug level:
 
 - A command targeting a missing branch reports the container it searched. A command with no enclosing branch container reports its source.
 - A mounted `.routing(branchValue)` with no matching declaration reports that its content inherits the parent scope.
+- If an accepted presentation still awaits a newly selected branch's host after two seconds, Departure warns once. Check that the branch content mounts with `.routing(branchValue)` and that the presenting scope has an available host.
 - An unwind that commits with an unmatched explicit payload reports the route and payload types. The unwind still completes.
 
 Branch warnings mark the requested value private in unified logging. Unwind warnings include only the payload type.
