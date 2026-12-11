@@ -126,6 +126,82 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func currentAtCapturedBranchRootPreservesPushes(useReader: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") {
+                    testPush(testDestination(HomeDetailRoute.self)) {
+                        testPush(testDestination(SettingsRoute.self))
+                    }
+                }
+            }
+        })
+        let branch = try #require(engine.root.branchScopes["home"])
+        let scoped = Router(engine: engine, scope: branch)
+        let action = engine.unwindRouteAction(from: branch)
+        await scoped.present(HomeDetailRoute())
+        let detail = try #require(branch.path.last)
+        await Router(engine: engine, scope: detail).present(SettingsRoute())
+        let settings = try #require(branch.path.last)
+        #expect(branch.path.count == 2)
+
+        let accepted = if useReader { await action() } else { await scoped.unwind(.current) }
+        #expect(!accepted)
+        #expect(branch.path.scopes.elementsEqual([detail, settings], by: { $0 === $1 }))
+
+        let targeted = Router(engine: engine, scope: engine.root).branch("home")
+        #expect(await targeted.unwind(.current))
+        #expect(branch.path.count == 1)
+        #expect(branch.path.last === detail)
+    }
+
+    @Test(arguments: [false, true])
+    func columnRootRequiresExplicitModalPolicyToCloseItsSheet(useReader: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testSheet(testDestination(LoginRoute.self)) {
+                Branches(concurrent: true) {
+                    Branch("sidebar") { testPush(testDestination(HomeDetailRoute.self)) }
+                    Branch("detail") { testPush(testDestination(TransactionRoute.self)) }
+                }
+            }
+        })
+        let root = Router(engine: engine, scope: engine.root)
+        await root.present(LoginRoute())
+        let modal = try #require(engine.tree.rootPath.last)
+        let sidebar = try #require(modal.branchScopes["sidebar"])
+        let detail = try #require(modal.branchScopes["detail"])
+        let scoped = Router(engine: engine, scope: sidebar)
+        await scoped.present(HomeDetailRoute())
+        await Router(engine: engine, scope: detail).present(TransactionRoute())
+        let sidebarPush = try #require(sidebar.path.last)
+        let detailPush = try #require(detail.path.last)
+
+        let rootAccepted = if useReader {
+            await engine.unwindRouteAction(from: engine.root)()
+        } else {
+            await root.unwind(.current)
+        }
+        let columnAccepted = if useReader {
+            await engine.unwindRouteAction(from: sidebar)()
+        } else {
+            await scoped.unwind(.current)
+        }
+        #expect(!rootAccepted)
+        #expect(!columnAccepted)
+        #expect(engine.root.lane.modal === modal)
+        #expect(sidebar.path.last === sidebarPush)
+        #expect(detail.path.last === detailPush)
+
+        let dismissed = if useReader {
+            await engine.unwindRouteAction(from: sidebar, target: .nearestModal)()
+        } else {
+            await scoped.unwind(.nearestModal)
+        }
+        #expect(dismissed)
+        #expect(engine.tree.rootPath.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
     func routeTypeOverloadDismissesMatchedFlow(usePayload: Bool) async throws {
         let (engine, _, _, leaf) = try await flow()
         var received: String?

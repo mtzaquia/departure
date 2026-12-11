@@ -31,7 +31,7 @@ public struct Router: Equatable {
     /// A policy shared by ``Router/unwind(_:)`` and ``UnwindRoute``.
     public enum UnwindTarget: Equatable {
         /// Dismisses the captured destination and its descendants.
-        /// The permanent application root returns `false`.
+        /// Returns `false` at the application root or a branch root.
         case current
 
         /// Dismisses the nearest enclosing sheet or cover, including its pushed descendants.

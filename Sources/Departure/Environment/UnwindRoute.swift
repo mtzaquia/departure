@@ -30,13 +30,14 @@ import SwiftUI
 /// @UnwindRoute(CheckoutRoute.self) private var unwindCheckout
 /// ```
 ///
-/// Lookup includes the current destination and follows its ancestry within the
-/// receiving navigation ancestry. Sibling branches are never searched.
+/// Modal and route-type lookup starts at the receiving scope and follows its
+/// navigation ancestry. The default `.current` policy returns an inactive action
+/// when read at the application root or a branch root.
 /// Each read captures the destination it will dismiss. A retained action never
 /// retargets a replacement instance. It remains usable while that destination is
 /// live, even after the child that read it has popped.
-/// A missing target returns `false` and emits a warning when invoked, including
-/// in Release builds and when debug logging is disabled.
+/// A missing modal or route-type target returns `false` and emits a warning when
+/// invoked, including in Release builds and when debug logging is disabled.
 @propertyWrapper
 @MainActor
 public struct UnwindRoute: DynamicProperty {

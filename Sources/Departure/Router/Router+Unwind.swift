@@ -41,7 +41,7 @@ extension RouterEngine {
         let ancestry = source.ancestry
         switch selection {
         case .policy(.current):
-            return source
+            return source.owningPath != nil ? source : nil
         case .policy(.nearestModal):
             guard let modal = ancestry.first(where: { $0.routePresentation?.declaredStyle.isModal == true }) else { return nil }
             return modal
@@ -70,7 +70,9 @@ extension RouterEngine {
         log.departureDebug(.unwindRequested(target: selection))
         guard let source = navigationSource(origin) else { return false }
         guard let target = resolveUnwind(selection, from: source) else {
-            log.departureWarning(.unwindRouteTargetMissing(target: selection))
+            if selection != .policy(.current) {
+                log.departureWarning(.unwindRouteTargetMissing(target: selection))
+            }
             return false
         }
         return await unwindPrevious(from: target, payload: payload)

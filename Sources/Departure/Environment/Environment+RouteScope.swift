@@ -52,7 +52,7 @@ public struct UnwindRouteAction: Equatable {
     }
 
     /// Dismisses the captured destination and awaits its native teardown.
-    /// - Returns: Whether the captured request was accepted. Removed scopes and the permanent application root return `false`.
+    /// - Returns: Whether the captured request was accepted. An inactive action or a removed target returns `false`.
     @discardableResult
     public func callAsFunction() async -> Bool {
         guard !reportMissingTargetIfNeeded() else { return false }

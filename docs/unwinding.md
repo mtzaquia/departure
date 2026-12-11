@@ -12,10 +12,10 @@ await router.unwind(.nearestModal)
 
 | Policy | Result |
 | --- | --- |
-| `.current` | Dismisses the current destination and its descendants. This is the reader's default. |
+| `.current` | Dismisses the captured destination and its descendants. Returns `false` at the application root or a branch root. This is the reader's default. |
 | `.nearestModal` | Dismisses the nearest sheet or cover and all its descendants, regardless of push depth. Includes the current destination. |
 
-Lookup starts at the captured source and follows its navigation ancestry.
+Modal and route-type lookup follow the captured source's navigation ancestry. Use `.nearestModal` to dismiss a sheet or cover from the root of a column inside it.
 
 A global route uses ordinary captured dismissal. A captured ancestor action can remove the global and its descendants. The permanent application root cannot be dismissed.
 
