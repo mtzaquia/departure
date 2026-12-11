@@ -41,6 +41,8 @@ struct RootView: View {
 
 The model owns one selected value. When connected to a view, the container accepts exactly one `.routing(branch:)` binding owner. Multiple owners report a diagnostic, retain the current selection, and disable selection changes until one remains. Removing a binding retains the model's selection and branch history. Once the scope leaves the live tree, outgoing attachments cannot synchronize or restore its bindings. Plain `.routing()` hosts and branch-content `.routing(branchValue)` modifiers do not own the container's selection.
 
+Switching exclusive branches dismisses any sheet or cover presented from the outgoing branch, including its descendants. Returning to that branch restores the path up to the modal's presenter.
+
 Use branch values representable by the binding's selection type. For example, enum branch values should use a binding to that enum rather than to strings. An incompatible write reports the branch value and both types, rejects activation, and leaves navigation unchanged. Optional bindings can represent their corresponding nonoptional branch values.
 
 Definitions outside `Branch` belong to the enclosing container. Route builders can contain further branch maps, allowing nested containers without a view registration step.

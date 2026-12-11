@@ -94,9 +94,7 @@ final class RouteTree {
         var lane = root.lane
         var foreground: RouteScope?
         while let modal = lane.modal {
-            // A deselected branch may retain its outgoing native modal until
-            // teardown. Its lane slot remains occupied, but it is no longer a
-            // foreground anchor for a new global request or route-phase lookup.
+            // Foreground lookup follows only participating branches.
             guard modal.ancestry.allSatisfy({ scope in
                 guard let branch = scope.branchID, let owner = scope.previousScopeInTree else { return true }
                 return owner.participates(inBranch: branch)

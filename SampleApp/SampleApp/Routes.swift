@@ -403,6 +403,12 @@ struct DismissProbeView: View {
             .labPrimaryButton()
             .accessibilityIdentifier(SampleAppAccessibility.dismissProbePresentSettingsModalButton)
 
+            Button("Open Settings detail") {
+                Task { await router.branch(LandingView.TabItem.settings).present(LocalDetailRoute()) }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier(SampleAppAccessibility.dismissProbeOpenSettingsDetailButton)
+
             Button("Dismiss & trigger hook") { dismiss() }
             .buttonStyle(.bordered)
             .accessibilityIdentifier(SampleAppAccessibility.dismissProbeDismissButton)

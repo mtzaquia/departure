@@ -128,7 +128,7 @@ struct RouteRequestCompletionTests {
         // that same native staging step before comparing selection behavior.
         engine.routeScopeDidInstallInView(branch)
         let source = try #require(branch.path.last)
-        #expect(engine.activateBranch("first", in: engine.root))
+        #expect(await engine.activateBranch("first", in: engine.root))
         for _ in 0..<2 {
             inner.bindRoutingHost(RoutePresentationHostID(), automatic: false,
                 selection: AnyRouteBranchSelection(Binding.constant("inner-second")))

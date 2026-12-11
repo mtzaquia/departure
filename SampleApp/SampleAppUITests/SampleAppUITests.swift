@@ -746,6 +746,23 @@ final class SampleAppUITests: XCTestCase {
         assertExists(A11y.homeWelcome)
     }
 
+    func testSwitchingExclusiveBranchesDismissesTheOutgoingSheet() {
+        openLanding()
+        tap(A11y.homeShowDismissProbeButton)
+        assertExists(A11y.dismissProbeText)
+
+        tap(A11y.dismissProbeOpenSettingsDetailButton)
+        assertGone(A11y.dismissProbeText)
+        assertExists(A11y.localDetailTitle)
+
+        tapHomeTab()
+        assertExists(A11y.homeWelcome)
+        assertGone(A11y.dismissProbeText)
+        assertLabel(A11y.homeRoutePhase, contains: "Home route phase: active")
+        tap(A11y.homeShowDismissProbeButton)
+        assertExists(A11y.dismissProbeText)
+    }
+
     func testRerouteChainResolvesEveryIntermediateRoute() {
         openLanding()
         tapSettingsTab()
@@ -1065,6 +1082,7 @@ private enum A11y {
     static let dismissProbeDismissButton = "sample.dismiss-probe.dismiss"
     static let dismissProbePresentNestedButton = "sample.dismiss-probe.present-nested"
     static let dismissProbePresentSettingsModalButton = "sample.dismiss-probe.present-settings-modal"
+    static let dismissProbeOpenSettingsDetailButton = "sample.dismiss-probe.open-settings-detail"
     static let nestedModalText = "sample.nested-modal.text"
     static let nestedModalDismissButton = "sample.nested-modal.dismiss"
     static let settingsModalText = "sample.settings-modal.text"

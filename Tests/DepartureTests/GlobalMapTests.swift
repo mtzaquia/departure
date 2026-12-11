@@ -512,7 +512,7 @@ struct GlobalMapTests {
         return id
     }
 
-    @Test func globalRequestUsesTheVisibleBranchWhileAnOldModalAwaitsReconciliation() async {
+    @Test func globalRequestUsesTheSelectedBranchAfterBranchModalDismissal() async {
         let owner = RootRouter()
         _ = WithRouter(routes: RootRouteMap {
             Branches {
@@ -526,12 +526,12 @@ struct GlobalMapTests {
         }, router: owner) { EmptyView() }
         await owner.root.branch("home").present(AppModal())
         let outgoing = owner.engine.currentRouteScope
-        #expect(owner.engine.activateBranch("settings", in: owner.engine.root))
+        #expect(await owner.engine.activateBranch("settings", in: owner.engine.root))
         let settings = owner.engine.root.branchScopes["settings"]!
         #expect(owner.engine.currentRouteScope === settings)
+        #expect(!outgoing.belongs(to: owner.engine.tree))
         await owner.root.present(SecondFactor())
         #expect(owner.engine.currentRouteScope.presentationOrigin === settings)
-        #expect(!outgoing.belongs(to: owner.engine.tree))
         #expect(owner.engine.root.activeBranch == AnyHashable("settings"))
     }
 

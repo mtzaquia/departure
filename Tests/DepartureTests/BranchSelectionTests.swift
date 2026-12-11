@@ -111,6 +111,132 @@ import Testing
         #expect(engine.tree.rootPath.isEmpty)
     }
 
+    @Test(arguments: [false, true], BranchSwitch.allCases)
+    func switchingExclusiveBranchesRemovesModalAndRetainsPresenter(fromDetail: Bool, method: BranchSwitch) async throws {
+        let engine = modalFixture()
+        let router = Router(engine: engine, scope: engine.root)
+        let home = try #require(engine.root.branchScopes["first"])
+        let wallet = try #require(engine.root.branchScopes["second"])
+        let owner = RoutePresentationHostID()
+        let selection = Selection("first")
+        bind(selection, owner: owner, in: engine)
+
+        let presenter: RouteScope
+        let style: RoutePresentationKind
+        if fromDetail {
+            await router.branch("first").present(First())
+            presenter = try #require(home.path.last)
+            style = .cover(.slide)
+        } else {
+            presenter = home
+            style = .sheet
+        }
+        let presentingRouter = Router(engine: engine, scope: presenter)
+        await presentingRouter.present(LoginRoute())
+        let modal = try #require(engine.routePresentation(from: presenter, matching: style)?.scope)
+        await Router(engine: engine, scope: modal).present(HomeDetailRoute())
+        let modalChild = try #require(home.path.last)
+
+        switch method {
+        case .discovered: await router.present(Second())
+        case .targeted: await router.branch("second").present(Second())
+        case .binding:
+            selection.value = "second"
+            engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        }
+
+        #expect(selection.value == "second")
+        #expect(engine.currentRouteScope === (wallet.path.last ?? wallet))
+        #expect(engine.root.lane.modal == nil)
+        #expect(!modal.belongs(to: engine.tree))
+        #expect(!modalChild.belongs(to: engine.tree))
+        #expect(home.activeLocalScope === presenter)
+        #expect(engine.routePresentation(from: presenter, matching: style) == nil)
+
+        selection.value = "first"
+        engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        #expect(engine.currentRouteScope === presenter)
+        #expect(engine.routePhase(for: presenter) == .active)
+        await presentingRouter.present(LoginRoute())
+        let reopened = try #require(engine.routePresentation(from: presenter, matching: style)?.scope)
+        #expect(reopened !== modal)
+    }
+
+    @Test func successorModalWaitsForBranchDismissalToFinish() async throws {
+        let engine = modalFixture()
+        let router = Router(engine: engine, scope: engine.root)
+        let home = try #require(engine.root.branchScopes["first"])
+        let wallet = try #require(engine.root.branchScopes["second"])
+        let owner = RoutePresentationHostID()
+        let selection = Selection("first")
+        bind(selection, owner: owner, in: engine)
+        await router.branch("first").present(LoginRoute())
+        let outgoing = try #require(engine.routePresentation(from: home, matching: .sheet))
+        let lifetime = NativePresentationLifetime()
+        lifetime.synchronize(outgoing)
+        lifetime.didAdmitPresentation(of: outgoing.id)
+
+        selection.value = "second"
+        engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        #expect(engine.root.lane.modal == nil)
+        #expect(engine.isNavigating)
+
+        let successor = Task { await router.branch("second").present(TransactionRoute()) }
+        for _ in 0..<1000 where engine.pendingRoute?.request == nil { await Task.yield() }
+        #expect(engine.pendingRoute?.request?.route is TransactionRoute)
+        #expect(wallet.path.isEmpty)
+
+        lifetime.synchronize(engine.routePresentation(from: home, matching: .sheet))
+        lifetime.completeDismissal(of: outgoing.id, in: engine)
+        await successor.value
+        let presented = try #require(engine.routePresentation(from: wallet, matching: .sheet)?.scope)
+        #expect(presented.route is TransactionRoute)
+        #expect(engine.currentRouteScope === presented)
+        #expect(!engine.isNavigating)
+    }
+
+    @Test(arguments: [false, true])
+    func selectionRetainsAModalWhenItsPresenterStillParticipates(concurrent: Bool) async throws {
+        let engine = modalFixture(concurrent: concurrent)
+        let router = Router(engine: engine, scope: engine.root)
+        let owner = RoutePresentationHostID()
+        let selection = Selection("first")
+        bind(selection, owner: owner, in: engine)
+        if concurrent { await router.branch("first").present(LoginRoute()) }
+        else { await router.present(SettingsRoute()) }
+        let modal = try #require(engine.root.lane.modal)
+
+        selection.value = "second"
+        engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        #expect(engine.root.activeBranch == AnyHashable("second"))
+        #expect(engine.root.lane.modal === modal)
+        #expect(engine.currentRouteScope === modal)
+    }
+
+    enum BranchSwitch: CaseIterable, Sendable {
+        case discovered, targeted, binding
+    }
+
+    private func modalFixture(concurrent: Bool = false) -> RouterEngine {
+        let modal = testDestination(LoginRoute.self)
+        let modalChild = testDestination(HomeDetailRoute.self)
+        return RouterEngine(routes: RootRouteMap {
+            testSheet(testDestination(SettingsRoute.self))
+            Branches(concurrent: concurrent) {
+                Branch("first") {
+                    testSheet(modal) { testPush(modalChild) }
+                    testPush(testDestination(First.self)) {
+                        testCover(modal) { testPush(modalChild) }
+                    }
+                }
+                Branch("second") {
+                    testPush(testDestination(Second.self))
+                    testSheet(testDestination(TransactionRoute.self))
+                }
+            }
+        })
+    }
+
     private func fixture() -> RouterEngine {
         RouterEngine(routes: RootRouteMap {
             Branches(concurrent: true) {

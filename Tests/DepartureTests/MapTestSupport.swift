@@ -31,7 +31,7 @@ extension RouteScope {
 
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection) {
         bindRoutingHost(Self.testSelectionOwner, automatic: false, selection: selection)
-        bindBranchSelection(selection)
+        if branchContainer != nil { setActiveBranch(selection.value(), writesBinding: false) }
     }
 
     func define(_ declarations: [RouteScopeDeclaration], concurrent: Bool? = nil) {

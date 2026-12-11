@@ -71,9 +71,9 @@ extension RouteScope {
 
 extension RouteScope {
     @discardableResult
-    func setActiveBranch(_ branch: AnyHashable) -> Bool {
+    func setActiveBranch(_ branch: AnyHashable, writesBinding: Bool = true) -> Bool {
         guard !hasConflictingBranchSelection else { return false }
-        if let selection = branchSelection, !selection.setValue(branch) { return false }
+        if writesBinding, let selection = branchSelection, !selection.setValue(branch) { return false }
         var container = branchContainer ?? BranchContainerState(selectedBranch: branch)
         let update = {
             container.selectedBranch = branch
@@ -82,14 +82,5 @@ extension RouteScope {
         if activeBranch != branch { withMutation(keyPath: \.branchContainer, update) }
         else { update() }
         return true
-    }
-
-    func bindBranchSelection(_ selection: AnyRouteBranchSelection) {
-        guard var container = branchContainer else { return }
-        container.selectedBranch = selection.value()
-        let update = { self.branchContainer = container }
-        if activeBranch != container.selectedBranch {
-            withMutation(keyPath: \.branchContainer, update)
-        } else { update() }
     }
 }

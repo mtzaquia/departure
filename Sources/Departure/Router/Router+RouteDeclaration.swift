@@ -70,14 +70,14 @@ extension RouterEngine {
         if let currentRoute = source.route, currentRoute._isEqual(to: resolvedRoute),
            source.attachedPresentationDeclaration(presentedBy: match.presentingScope,
                 matching: match.declaration.presentationKind, hostedBy: match.presentationHostID) != nil {
-            guard match.declaration.isGlobal || activateOrigin(origin) else { return nil }
+            if !match.declaration.isGlobal, !(await activateScopeAncestors(source)) { return nil }
             log.departureDebug(.routeNoOpEquivalent(route: resolvedRoute, currentRoute: currentRoute))
             return source
         }
-        guard activatePresentationOwner(match) else { return nil }
+        guard await activatePresentationOwner(match) else { return nil }
         log.departureDebug(.routeMatched(route: resolvedRoute, match: match))
         log.departureDebug(.routeAcceptedAppend(route: resolvedRoute))
-        return await appendRoute(resolvedRoute, after: match, origin: origin)
+        return await appendRoute(resolvedRoute, after: match)
     }
 
     private func resolveRouteChain(startingWith route: any Route) async -> (any Route)? {
@@ -126,25 +126,18 @@ extension RouterEngine {
 }
 
 extension RouterEngine {
-    /// Selects enclosing branches without altering their independent paths.
-    func activateOrigin(_ origin: RouteRequestOrigin?) -> Bool {
-        guard let origin else { return true }
-        guard let source = origin.resolve(in: tree) else { return false }
-        return activateScopeAncestors(source)
-    }
-
     /// A reroute to a common ancestor activates that destination's owner, rather
     /// than revealing the originally requested branch underneath it.
-    private func activatePresentationOwner(_ match: ResolvedRouteTarget) -> Bool {
+    private func activatePresentationOwner(_ match: ResolvedRouteTarget) async -> Bool {
         if match.declaration.isGlobal { return true }
         if let branch = match.branchID, !canActivateBranch(branch, in: match.declaringScope) { return false }
         let source = match.branchID == nil
             ? match.presentingScope
             : match.declaringScope
-        return activateScopeAncestors(source)
+        return await activateScopeAncestors(source)
     }
 
-    private func activateScopeAncestors(_ scope: RouteScope) -> Bool {
+    private func activateScopeAncestors(_ scope: RouteScope) async -> Bool {
         let ancestry: [(RouteScope, AnyHashable)] = scope.ancestry.compactMap { source in
             guard let branch = source.branchID, let previous = source.previousScopeInTree else { return nil }
             return (previous, branch)
@@ -153,8 +146,8 @@ extension RouterEngine {
         // final presentation branch's activation at its existing staging boundary.
         guard ancestry.allSatisfy({ canActivateBranch($0.1, in: $0.0) }) else { return false }
         for (owner, branch) in ancestry.reversed() {
-            guard activateBranch(branch, in: owner) else { return false }
+            guard await activateBranch(branch, in: owner) else { return false }
         }
-        return true
+        return scope.belongs(to: tree) && ancestry.allSatisfy { $0.0.participates(inBranch: $0.1) }
     }
 }

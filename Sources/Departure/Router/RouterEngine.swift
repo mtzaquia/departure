@@ -151,12 +151,15 @@ extension RouterEngine {
     }
 
     func synchronizeBranchSelection(ownedBy owner: RoutePresentationHostID, in scope: RouteScope, restoring: Bool = false) {
-        guard tree.routePath(containing: scope) != nil else { return }
+        guard scope.branchContainer != nil, tree.routePath(containing: scope) != nil else { return }
         guard !restoring, let selection = scope.branchSelection(ownedBy: owner) else {
             scope.restoreBranchSelection()
             return
         }
-        scope.bindBranchSelection(selection)
+        let (_, dismissal) = commitBranchSelection(selection.value(), in: scope, writesBinding: false)
+        if let dismissal {
+            Task { await performPlannedUnwind(dismissal) }
+        }
     }
 
     /// Resolves a command's captured origin; an absent origin is the internal

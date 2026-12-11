@@ -51,9 +51,8 @@ extension RouterEngine {
             notifying: sourceScope, payload: payload, in: retained, logsCompletion: true)
     }
 
-    func appendRoute(_ route: any Route, after match: ResolvedRouteTarget, origin: RouteRequestOrigin? = nil) async -> RouteScope? {
-        let origin = origin ?? RouteRequestOrigin(scope: currentRouteScope)
-        guard navigationSource(origin) != nil, !match.presentingScope.hasConflictingPresentationHosts,
+    func appendRoute(_ route: any Route, after match: ResolvedRouteTarget) async -> RouteScope? {
+        guard match.presentingScope.belongs(to: tree), !match.presentingScope.hasConflictingPresentationHosts,
               !Task.isCancelled else { return nil }
         if await prepareReplacement(after: match) { return nil }
 
@@ -61,7 +60,7 @@ extension RouterEngine {
         // must remain in the live navigation tree for the accepted navigation to continue.
         guard match.presentingScope.belongs(to: tree), !Task.isCancelled else { return nil }
         if let equivalent = equivalentRouteMatch(to: route, after: match) {
-            guard activateBranch(for: match) else { return nil }
+            guard await activateBranch(for: match) else { return nil }
             return await reuseEquivalentRoute(route, at: equivalent,
                 plan: tree.presentationUnwindPlan(after: match, retaining: equivalent))
         }
@@ -100,13 +99,13 @@ extension RouterEngine {
                 replacePendingRoute(.presentation(operation))
                 await waitForNavigationOperation(operation, releasesAfterModal: true)
                 if takePendingPresentation(operation) {
-                    if !Task.isCancelled { appendPreparedRoute(operation) }
+                    if !Task.isCancelled { await appendPreparedRoute(operation) }
                 } else if operation.presentation != nil {
                     log.departureDebug(.routeAppendSuperseded(route: route))
                 }
             } else {
                 operation.outgoing = [:]
-                appendPreparedRoute(operation)
+                await appendPreparedRoute(operation)
             }
             finishNavigationOperation(operation)
             let destination = await operation.waitForPresentation()
@@ -118,12 +117,12 @@ extension RouterEngine {
         }
     }
 
-    func appendPreparedRoute(_ operation: NavigationOperation) {
+    private func appendPreparedRoute(_ operation: NavigationOperation) async {
         guard let presentation = operation.presentation,
               presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
         let match = presentation.match
         let waitsForBranchActivation = waitsForBranchActivation(for: match)
-        guard activateBranch(for: match) else { operation.discardPresentation(); return }
+        guard await activateBranch(for: match) else { operation.discardPresentation(); return }
         appendOrPendRoute(operation, waitsForBranchActivation: waitsForBranchActivation)
     }
 
@@ -193,17 +192,17 @@ extension RouterEngine {
         return owner.activeBranch != branchID
     }
 
-    func activateBranch(for match: ResolvedRouteTarget) -> Bool {
+    private func activateBranch(for match: ResolvedRouteTarget) async -> Bool {
         guard let branchID = match.branchID else {
             return true
         }
 
         let scope = match.declaringScope
 
-        return activateBranch(branchID, in: scope)
+        return await activateBranch(branchID, in: scope)
     }
 
-    func activateBranch(_ branchID: AnyHashable, in scope: RouteScope) -> Bool {
+    func activateBranch(_ branchID: AnyHashable, in scope: RouteScope) async -> Bool {
         guard canActivateBranch(branchID, in: scope) else { return false }
         guard scope.activeBranch != branchID else {
             log.departureDebug(.branchActivationSkipped(branch: branchID, scope: scope))
@@ -211,18 +210,43 @@ extension RouterEngine {
         }
 
         let previousBranch = scope.activeBranch
-        var didActivate = false
-        mutateRouteGraph {
-            didActivate = scope.setActiveBranch(branchID)
-        }
-
+        let (didActivate, dismissal) = commitBranchSelection(branchID, in: scope, writesBinding: true)
         if didActivate {
             log.departureDebug(.branchActivated(from: previousBranch, to: branchID, scope: scope))
         } else {
             log.departureDebug(.branchActivationRejected(from: previousBranch, to: branchID, scope: scope))
         }
 
-        return didActivate
+        guard let dismissal else { return didActivate }
+        await performPlannedUnwind(dismissal)
+        return !Task.isCancelled && pendingRoute == nil && bufferedPresentationRequest == nil
+            && scope.belongs(to: tree) && scope.activeBranch == branchID
+    }
+
+    func commitBranchSelection(_ branch: AnyHashable, in scope: RouteScope, writesBinding: Bool)
+        -> (accepted: Bool, dismissal: NavigationOperation?) {
+        let previousBranch = scope.activeBranch
+        guard previousBranch != branch else { return (true, nil) }
+
+        var accepted = false
+        var dismissal: NavigationOperation?
+        mutateRouteGraph {
+            accepted = scope.setActiveBranch(branch, writesBinding: writesBinding)
+            guard accepted, !scope.isConcurrent, let outgoingBranch = scope.branchScopes[previousBranch],
+                  let modal = scope.lane.modal, modal.ancestry.contains(where: { $0 === outgoingBranch }),
+                  let retained = modal.previousRouteScope else { return }
+
+            // The outgoing sheet can keep its own stack until SwiftUI tears it
+            // down. Its owning path and the lane slot are released together.
+            let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [retained]))
+            commitNavigationOperation(operation)
+            if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
+                dismissal = operation
+            } else {
+                finishNavigationOperation(operation)
+            }
+        }
+        return (accepted, dismissal)
     }
 
     func canActivateBranch(_ branchID: AnyHashable, in scope: RouteScope) -> Bool {
