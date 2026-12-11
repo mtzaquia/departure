@@ -88,7 +88,8 @@ public enum RoutePhase: Equatable, Sendable {
     /// Concurrent branches may each have an active endpoint.
     case active
 
-    /// This scope is covered, removed, behind a destination or modal, or in an unselected branch.
+    /// This scope is behind another destination, outside the current modal subtree,
+    /// in an unselected exclusive branch, or no longer in the live route tree.
     case inactive
 }
 

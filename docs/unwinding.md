@@ -107,11 +107,11 @@ SwiftUI’s `dismiss()` follows the same payload-free unwind path and triggers a
 
 Handlers report explicit unwind or dismissal requests, including native Back. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations.
 
-Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. The handler may start asynchronous work; the unwind continues once it suspends and does not wait for that work to finish. A presentation requested by the handler waits for unwind completion and then rechecks its captured source and routing rules. A follow-up presentation proceeds only if the resulting phase and protection rules permit it.
+Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. If the handler suspends to do asynchronous work, the unwind can finish before that work completes. A presentation requested by the handler waits for unwind completion, then checks whether its captured source is still live and whether the route has an eligible declaration.
 
 Overlapping requests that match the same handler for the same outgoing route share one callback entry. If an unwind is cancelled after its handler starts, a later retry can notify the handler again.
 
-Handlers are found from the surviving landing scope toward the application root. Only the first matching handler receives the notification and payload. A surviving inactive scope may receive notification; a follow-up request still checks protection.
+Handlers are found from the surviving landing scope toward the application root. Only the first matching handler receives the notification and payload. An inactive scope can receive the notification if it survives the unwind.
 
 An outgoing scope stops participating when it leaves navigation, even if its view is retained for dismissal. Multiple `.hooks` modifiers compose handlers keyed by route and expected payload type. A `String` handler and an `Int` handler for the same route coexist; duplicating the `String` key warns and disables only that key until one declaration remains. A conflicting applicable key stops lookup, including fallback to ancestors. A different payload key does not shadow a matching ancestor handler.
 

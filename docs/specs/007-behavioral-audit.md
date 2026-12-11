@@ -1,8 +1,8 @@
 # Behavioral audit
 
-Status: review inventory of the implementation on `zaquia/predefined-route-maps`. The descriptions below record current behavior. The first accepted changes are recorded below; the remaining recommendations are proposals.
+> This historical audit records behavior on `zaquia/predefined-route-maps` and includes later annotations. [Specification 11](011-global-routes.md) superseded the priority-space and detached-host contracts. References to those contracts, including the S rows in section 7 and the priority and detached-host V rows in section 12, describe the earlier model. See the [global routes guide](../global-routes.md) for the current behavior.
 
-This audit reopens inherited rules as well as new rules. Specifications 1–6 remain the implemented contracts until a decision here explicitly changes them. Passing tests establish the current behavior; they do not establish that a rule is desirable.
+The audit reopened inherited and new rules from specifications 1–6. The audit tables record which changes were accepted and which remained proposals at the time.
 
 ## How to review
 
@@ -62,7 +62,7 @@ Evidence: [RootRouter](../../Sources/Departure/Router/RootRouter.swift), [Router
 
 ## 3. Declaration discovery
 
-Evidence: [scoped declaration search](../../Sources/Departure/Router/RouteSpaces.swift), [attachment ordering](../../Sources/Departure/Router/RouteScope+Declarations.swift), `NestedBranchLookupTests`, `ScopedRouterTests`, and the branch lookup cases in `RouterTests`.
+Evidence: scoped declaration search in `RouteSpaces.swift`, [attachment ordering](../../Sources/Departure/Router/RouteScope+Declarations.swift), `NestedBranchLookupTests`, `ScopedRouterTests`, and the branch lookup cases in `RouterTests`.
 
 | ID | Current behavior | Review point |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ Evidence: [route equality](../../Sources/Departure/Utils/Route+Equality.swift), 
 
 ## 5. Presentation anchors and X/Y/Z constraints
 
-Evidence: [transition plans](../../Sources/Departure/Router/RouteSpaces.swift), [declaration anchors](../../Sources/Departure/Router/RouteScope+Declarations.swift), [X ownership](../../Sources/Departure/Router/RouteScope.swift), [modal lanes](../../Sources/Departure/Router/RouteLane.swift), and `RouteSpaceTests` / `ReplaceTests` / `RouterTests`.
+Evidence: transition plans in `RouteSpaces.swift`, [declaration anchors](../../Sources/Departure/Router/RouteScope+Declarations.swift), [X ownership](../../Sources/Departure/Router/RouteScope.swift), [modal lanes](../../Sources/Departure/Router/RouteLane.swift), and `RouteSpaceTests` / `ReplaceTests` / `RouterTests`.
 
 | ID | Current behavior | Review point |
 | --- | --- | --- |
@@ -123,9 +123,9 @@ Evidence: [branch declarations](../../Sources/Departure/Attachments/Routes/Branc
 
 ## 7. Priority spaces and owner capabilities
 
-Evidence: [spaces](../../Sources/Departure/Router/RouteSpaces.swift), [priority decisions](../../Sources/Departure/Router/Router+RouteDeclaration.swift), [owner operations](../../Sources/Departure/Router/RootRouter.swift), and `IndependentPriorityTests` / `ElevatedLifetimeTests`.
+Evidence from the priority-space implementation includes `RouteSpaces.swift`, `Router+RouteDeclaration.swift`, `RootRouter.swift`, and `IndependentPriorityTests` / `ElevatedLifetimeTests`.
 
-| ID | Current behavior | Review point |
+| ID | Behavior at the time | Review point |
 | --- | --- | --- |
 | S1 | There is one permanent default space and at most one high and one critical space. The highest existing space is active; lower spaces retain their own navigation state. | Keep the explicit independent-space model. |
 | S2 | Presentations commit only from live sources in the top space. During an unfinished operation, live covered presentation attempts wait and are checked on resumption. Scoped unwind/removal, actions, deferred invocation, branch activation, and native write-back retain immediate coverage gates. | Accepted: delay presentation evaluation without permitting navigation behind a surviving higher space. |
@@ -204,9 +204,9 @@ Evidence: [action API](../../Sources/Departure/Protocols/Action.swift), [action 
 
 ## 12. View bindings, environment, and native presentation
 
-Evidence: [routing modifiers](../../Sources/Departure/Modifiers/View+Routes.swift), [attachments](../../Sources/Departure/Router/RouteScopeAttachment.swift), [binding projections](../../Sources/Departure/Router/SwiftUI/Router+Presentation.swift), [route context](../../Sources/Departure/Views/RouteDestination.swift), [route phase](../../Sources/Departure/Environment/Environment+RouteScope.swift), [elevated hosts](../../Sources/Departure/Views/ElevatedPriorityHost.swift), and `PresentationHostOwnershipTests` / `RouteScopeHostTests` / `WindowDestinationBuilderTests` / native UI tests.
+Evidence: [routing modifiers](../../Sources/Departure/Modifiers/View+Routes.swift), [attachments](../../Sources/Departure/Router/RouteScopeAttachment.swift), [binding projections](../../Sources/Departure/Router/SwiftUI/Router+Presentation.swift), [route context](../../Sources/Departure/Views/RouteDestination.swift), [route phase](../../Sources/Departure/Environment/Environment+RouteScope.swift), elevated hosts in `ElevatedPriorityHost.swift`, and `PresentationHostOwnershipTests` / `RouteScopeHostTests` / `WindowDestinationBuilderTests` / native UI tests.
 
-| ID | Current behavior | Review point |
+| ID | Behavior at the time | Review point |
 | --- | --- | --- |
 | V1 | `WithRouter`, route destinations, and `.routing(branch)` install automatic presentation bindings. One explicit host takes precedence. Multiple explicit hosts conflict; without an explicit host, multiple automatic hosts conflict. Conflicts diagnose and disable local presentation until exactly one eligible host remains. Refreshing the same identity updates its callback/environment. | Accepted and implemented: one effective presentation owner, with no mount-order winner or fallback through a conflict. |
 | V2 | A Push needs a consumer-supplied `NavigationStack` with `.routing()` on its root content inside the stack. No route declaration auto-wraps a destination or supplies a stack wrapper; modal-only scopes do not install push destinations. | Keep explicit navigation-container ownership. |

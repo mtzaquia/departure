@@ -86,13 +86,13 @@ public struct Router: Equatable {
     /// first; this does not wait for SwiftUI to display the destination.
     /// Rejected routes do not activate the targeted branch.
     ///
-    /// One presentation resolves and updates routing state at a time, including
-    /// its reroute chain. While it is suspended, only the latest waiting attempt
-    /// is retained; callers superseded before admission return without resolving.
-    /// Resolution continues in each caller's own task.
-    /// During an unfinished navigation operation, the latest presentation attempt
-    /// from a live scope waits for completion. Source lifetime and declaration
-    /// eligibility are checked again when the request resumes.
+    /// A routing owner resolves one request at a time, including reroute chains
+    /// and global routes. While a resolver is suspended, only the latest waiting
+    /// attempt is retained. Resolution runs in the original caller's task.
+    ///
+    /// A newer request can resolve while an accepted presentation waits for native
+    /// teardown or its presenting host. Departure checks source lifetime and route
+    /// eligibility again before committing the newer request.
     /// - Parameter route: The route to resolve and present.
     public func present(_ route: any Route) async {
         guard let engine else { return }

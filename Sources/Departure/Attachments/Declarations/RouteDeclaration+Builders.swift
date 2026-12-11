@@ -96,17 +96,17 @@ public struct RouteMap: Sendable {
     var scopeDeclarations: [RouteScopeDeclaration] {
         (destinations.isEmpty ? [] : [.init(destinations: destinations)]) + declarations
     }
-    /// Creates declarations and optionally names their receiving scope.
+    /// Creates declarations and optionally labels their receiving scope in diagnostics.
     ///
     /// A scope accepts one explicit ID across its containing declaration and composed maps.
-    /// Conflicting IDs report a diagnostic and discard that scope's explicit name.
+    /// Conflicting IDs emit a warning and the scope uses a generated ID.
     ///
     /// Destination values contribute to one catalog for the complete root tree.
     /// Reusing a value is allowed; distinct destination values for the same route
     /// type conflict across all composed maps, including the root's contributions.
     ///
     /// - Parameters:
-    ///   - id: An optional name for the receiving scope.
+    ///   - id: An optional diagnostic label for the receiving scope.
     ///   - declarations: Routes, branches, and maps contributed to the receiving scope.
     ///   - destinations: Typed builders and destination collections for this contribution.
     public init(
@@ -137,7 +137,7 @@ public struct RootRouteMap: Sendable {
     /// throughout the tree. Destination views are evaluated only when rendered.
     ///
     /// - Parameters:
-    ///   - id: An explicit name for the application root scope.
+    ///   - id: An optional diagnostic label for the application root scope.
     ///   - routes: Local declarations and optional global maps.
     ///   - destinations: Destination builders and collections available to this tree.
     public init(

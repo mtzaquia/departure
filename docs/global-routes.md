@@ -25,6 +25,8 @@ let routes = RootRouteMap {
 
 Global requests use the same `await router.present(...)` API as local navigation. They preserve the invoking flow instead of crawling back to the catalog root. A single 2FA declaration can serve Checkout and Settings at different times; each presentation has its own route instance and state.
 
+Global and local requests share the same presentation queue within a routing owner. A suspended local resolver can delay a global request. [Resolve guarded routes](routing.md#resolve-guarded-routes-and-stop-at-equality) describes how to keep time-sensitive presentations responsive.
+
 An equal global already in foreground ancestry is reused and its descendants are removed. A new value for the current global replaces that occurrence in its existing slot. A different global presents above the foreground. Global availability does not make the destination a singleton or protect it from ordinary ancestor navigation.
 
 Global route types cannot also be declared locally in the composed tree. Such collisions, duplicate global declarations, and conflicting destination builders report diagnostics and disable the ambiguous type. Registering a destination builder alone does not make a route global.

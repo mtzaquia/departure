@@ -78,7 +78,7 @@ final class RouteDefinitions: Sendable {
                     scopeID = .declared(id)
                 } else {
                     scopeID = .conflict
-                    log.departureWarning("A scope accepts one explicit map ID; conflicting IDs disable its unwind target.")
+                    log.departureWarning("Multiple explicit IDs were declared for one scope. Using a generated scope ID.")
                 }
             case .branches(let concurrent, let children):
                 if branchContainer == nil {

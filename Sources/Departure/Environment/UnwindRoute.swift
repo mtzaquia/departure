@@ -55,8 +55,8 @@ public struct UnwindRoute: DynamicProperty {
 
     /// The action captured from this view's scope and the resolved policy boundary.
     ///
-    /// Calling the action observes live-scope authority, covered-tree restrictions,
-    /// payload delivery, and native teardown completion in the shared unwind engine.
+    /// Calling the action checks that the captured target is still live. An accepted
+    /// unwind delivers any payload to a matching handler and waits for native teardown.
     public var wrappedValue: UnwindRouteAction {
         guard let engine else {
             return selection == .policy(.current) ? UnwindRouteAction() : UnwindRouteAction(missing: selection)

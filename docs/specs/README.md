@@ -6,7 +6,7 @@ These specifications record the map rewrite and its subsequent changes. The usag
 
 [Specification 6](006-navigation-operations.md) records operation-owned transition coordination and the removal of separate transaction tokens, append wait records, and global snapshot identities.
 
-[Specification 7](007-behavioral-audit.md) inventories current explicit and implicit behavior, recommendations for review, and scenarios that need focused verification before changing their contracts.
+[Specification 7](007-behavioral-audit.md) records the historical behavioral audit from the priority-space redesign, including decisions, proposals, and verification scenarios.
 
 This work may be a full rewrite. Backward compatibility, migration shims, and retention of old implementation structures are not requirements. Carry forward the navigation principles and runtime lessons recorded here, and evaluate the new design against those deliberate requirements.
 
@@ -22,7 +22,7 @@ Keep each specification focused on one major part of the design. Record agreed c
 4. [Implementation architecture and simplification](004-implementation.md) — persistent definitions, accumulated view paths, binding projections, unwind plans, snapshots, and removal of declaration lifecycle machinery.
 5. [Independent priority spaces](005-independent-priority-spaces.md) — actual space roots, local root reset, navigation originating only from the top space, and explicit owner-level dismissal.
 6. [Navigation operations](006-navigation-operations.md) — one owner for each transition's plan, outgoing projections, native waits, and pending presentation, with global request sequencing.
-7. [Behavioral audit](007-behavioral-audit.md) — discovery, equality, command authority, branches, priorities, unwinds, resolution, buffering, hooks, actions, configuration errors, and native hosting, with open decisions separated from current behavior.
+7. [Behavioral audit](007-behavioral-audit.md) — a historical review of discovery, equality, command authority, branches, priorities, unwinds, resolution, buffering, hooks, actions, configuration errors, and native hosting.
 8. [Branch discovery and reveal](008-branch-discovery-and-reveal.md) — investigation of automatic tab selection, ambiguous branch matches, nested branch roots, and a proposed bounded matching rule.
 
 ## Current global-route contract

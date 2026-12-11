@@ -215,11 +215,13 @@ struct ProtectedSettingsRoute: Route {
 }
 ```
 
-Resolution may `.allow`, `.reroute`, or `.drop`. Every rerouted value is resolved too. Make the chain finite.
+Resolution may `.allow`, `.reroute`, or `.drop`. Departure resolves every rerouted value in the same request. Keep reroute chains finite. A cycle holds the presentation queue until the requesting task observes cancellation.
 
-Only one request resolves at a time, including reroutes. If a resolver suspends, only the latest waiting attempt is retained. An attempt superseded before admission returns without resolving. Each request resolves in its original caller's task, preserving cancellation and task-local values.
+A routing owner resolves one request at a time across its branches and `GlobalMap`. For example, a passcode cover requested while a deep-link resolver awaits a network response waits for its turn in the same queue. Only the latest waiting attempt is retained. An attempt superseded before admission returns without resolving. Independent unwinds can complete while a resolver is suspended.
 
-An accepted presentation can wait for native teardown or its parent host while a newer request resolves. The newer request supersedes it only after resolution and validation against the live navigation tree. A dropped or otherwise rejected request leaves the accepted insertion pending. If the accepted presentation is ready while the newer request is still resolving, it inserts first. An independent unwind completes after its own teardown. `await router.present(...)` completes after insertion, reuse, or rejection, without waiting for SwiftUI to display the destination.
+Keep `resolveRoute()` short and make the routing decision from available state. Do network requests and other slow preparation before calling `present` so they can run without occupying the presentation queue. If a resolver must await external work, bound that wait in app code. Resolution runs in the caller's task and retains its task-local values. Departure checks cancellation between reroutes. If a resolver is suspended when its caller cancels, the resolver must return before Departure can release its turn.
+
+An accepted presentation can wait for native teardown or its parent host while a newer request resolves. The newer request supersedes it only after resolution and validation against the live navigation tree. A dropped or otherwise rejected request leaves the accepted insertion pending. If the accepted presentation is ready while the newer request is still resolving, it inserts first. `await router.present(...)` completes after insertion, reuse, or rejection, without waiting for SwiftUI to display the destination.
 
 Make a route `Equatable` when its value identifies a destination. An equal current route stops; an eligible equal ancestor is retained and its descendants unwind. Replacement equality is limited to the selected slot, so an equal push elsewhere does not become that replacement.
 

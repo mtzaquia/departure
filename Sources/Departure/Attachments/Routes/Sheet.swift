@@ -36,7 +36,7 @@ public struct Sheet: RouteDeclaration, Sendable {
     ///   - route: The route type available at this map location.
     ///   - compactAdaptation: How the sheet appears in compact size classes. The default
     ///     keeps the sheet; `.cover` requests a slide-up, full-screen presentation.
-    ///   - id: An explicit name for the destination's scope.
+    ///   - id: An optional diagnostic label for the destination's scope.
     ///   - children: The navigation available from this destination.
     public init<R: Route>(
         _ route: R.Type,

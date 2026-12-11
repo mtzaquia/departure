@@ -105,7 +105,8 @@ public struct ActionInvocation<Output> {
 
 /// Control flow from ``Action/attemptAction(in:)``.
 public enum ActionInvocationError: Error, @unchecked Sendable {
-    /// Requests a route, then retries the action once from the new current scope.
+    /// Requests a route and, if accepted, retries the action once from the
+    /// resolved destination's scope when it is ready.
     case reroute(_ route: any Route)
 
     /// Reports a real failure to the active ``ActionInterceptor``.

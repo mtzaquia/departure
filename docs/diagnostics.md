@@ -80,6 +80,8 @@ Engine events use unified logging with subsystem `eu.lelfe.departure` and catego
 
 The adoption tree prints presentation metadata, route type names, and branch type names with ordinals. It omits branch values, explicit map IDs, route instances, payloads, captured dependencies, and destination view contents. Existing navigation events use compact application-supplied route and path identifiers.
 
+Use the optional `id:` on a route declaration or map to label its scope in navigation logs. Supply at most one explicit ID per scope across the enclosing declaration and composed maps. If multiple declarations supply an ID for the same scope, Departure emits a warning and generates a new scope ID.
+
 Optional diagnostics and the adoption-tree formatter are compiled out of Release builds. Invalid configuration warnings remain available independently of `Departure.debug`.
 
 Next: [Routing](routing.md)

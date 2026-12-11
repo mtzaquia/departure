@@ -24,6 +24,13 @@ import Foundation
 
 /// Domain data identifying a navigation request. Views are supplied by a `RouteDestination`.
 public protocol Route: Identifiable where ID == ObjectIdentifier {
+    /// Chooses whether to present this route, reroute, or drop the request.
+    ///
+    /// Each routing owner evaluates one resolver chain at a time for local and
+    /// global routes. Keep this method short and any reroute chain finite.
+    /// Perform slow preparation before calling ``Router/present(_:)``.
+    /// The resolver runs in the caller's task and uses cooperative cancellation.
+    /// The default implementation returns ``RouteResolution/allow``.
     func resolveRoute() async -> RouteResolution
 }
 
