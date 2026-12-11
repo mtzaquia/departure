@@ -66,6 +66,8 @@ Button("View profile") {
 
 `WithRouter` binds the root automatically. Every destination receives its own bound scope. For pushes, explicitly provide a `NavigationStack` and apply `.routing()` to its root content inside the stack. Automatic scope binding does not place presentation inside your navigation container.
 
+When SwiftUI installs a `WithRouter` without an explicit `RootRouter`, Departure creates its router and compiles the map once for that view identity. Parent updates keep the original map and navigation state. If you supply a `RootRouter`, keep it stable across updates. It keeps the first map it receives.
+
 Use `.routing()` inside a custom container when it should own presentation or capture environment values applied within that container. It uses the same scope and takes precedence over automatic wiring.
 
 Sheets, covers, and replacements require a stack only when their content needs one. Departure never adds a navigation container to a destination.

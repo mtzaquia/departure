@@ -24,6 +24,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import os
 import RouteDomainFixtures
 @testable import Departure
 
@@ -33,6 +34,37 @@ import RouteDomainFixtures
 // and --filter MacOSPresentationTests.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["DEPARTURE_RUN_HOSTED_UI_TESTS"] == "1"))
 struct MacOSPresentationTests {
+    @Test func implicitRouterCompilesItsMapOnceAcrossParentRedraws() async throws {
+        let hashCalls = OSAllocatedUnfairLock(initialState: 0)
+        let routes = RootRouteMap {
+            testPush(testDestination(SettingsRoute.self)) {
+                Branches { Branch(MacOSMapCompilationProbe(hashCalls: hashCalls)) {} }
+            }
+        }
+        let control = MacOSRouterRedrawControl()
+        let host = MacOSRedrawingRouterHost(routes: routes, control: control)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: host)
+        window.orderFront(nil)
+        defer { window.close() }
+
+        try #require(await waitUntil { control.renderedRevision == 0 })
+        let engine = try #require(control.engine)
+        let initialHashCalls = hashCalls.withLock { $0 }
+        // The probe branch belongs to an unpresented destination. Compiling its
+        // definitions hashes the key without installing or navigating its branch.
+        try #require(initialHashCalls > 0)
+
+        for revision in 1...3 {
+            control.revision = revision
+            try #require(await waitUntil { control.renderedRevision == revision })
+            #expect(control.engine === engine)
+            #expect(hashCalls.withLock { $0 } == initialHashCalls)
+        }
+    }
+
 #if DEBUG
     @Test func withRouterTracesItsAdoptedMapOnFirstAppearanceWithoutBuildingDestinations() async throws {
         let previous = Departure.debug
@@ -301,6 +333,49 @@ struct MacOSPresentationTests {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return condition()
+    }
+}
+
+private struct MacOSMapCompilationProbe: Hashable, Sendable {
+    let hashCalls: OSAllocatedUnfairLock<Int>
+
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+
+    func hash(into hasher: inout Hasher) {
+        hashCalls.withLock { $0 += 1 }
+        hasher.combine(0)
+    }
+}
+
+@MainActor @Observable
+private final class MacOSRouterRedrawControl {
+    var revision = 0
+    @ObservationIgnored var renderedRevision: Int?
+    @ObservationIgnored var engine: RouterEngine?
+}
+
+private struct MacOSRedrawingRouterHost: View {
+    let routes: RootRouteMap
+    let control: MacOSRouterRedrawControl
+
+    var body: some View {
+        WithRouter(routes: routes) {
+            MacOSRouterEngineReader(revision: control.revision, control: control)
+        }
+    }
+}
+
+private struct MacOSRouterEngineReader: View {
+    let revision: Int
+    let control: MacOSRouterRedrawControl
+    @Environment(\.routerEngine) private var engine
+
+    var body: some View {
+        Text("Router revision \(revision)")
+            .onChange(of: revision, initial: true) {
+                control.engine = engine
+                control.renderedRevision = revision
+            }
     }
 }
 

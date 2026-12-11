@@ -24,18 +24,23 @@ import SwiftUI
 
 /// Installs a ``Router`` and the root route scope.
 ///
+/// Without an explicit ``RootRouter``, SwiftUI creates the engine and compiles
+/// the first map once for this view's identity. Keep a supplied owner stable
+/// across updates. It adopts the first map it receives.
+///
 /// ```swift
 /// WithRouter(routes: AppRoutes.root) {
 ///     AppView()
 /// }
 /// ```
 public struct WithRouter<Content: View>: View {
-    @State private var router: RouterEngine
+    @StateObject private var routerStorage: RouterStorage
     private let presentationModifier: AnyRoutePresentationModifier?
     @ViewBuilder private let content: Content
 
     public var body: some View {
-        content
+        let router = routerStorage.engine
+        return content
             .routingAutomatically()
             .routeScopeEnvironment(router.root, router: router)
             .environment(\.routerEngine, router)
@@ -74,10 +79,21 @@ public struct WithRouter<Content: View>: View {
 
     private init(routes: RootRouteMap, router: RootRouter?, modifier: AnyRoutePresentationModifier?,
                  @ViewBuilder content: () -> Content) {
-        let engine = router?.engine ?? RouterEngine(routes: routes)
-        engine.configureMap(routes)
-        self._router = State(wrappedValue: engine)
+        if let router {
+            router.engine.configureMap(routes)
+            self._routerStorage = StateObject(wrappedValue: RouterStorage(engine: router.engine))
+        } else {
+            self._routerStorage = StateObject(wrappedValue: RouterStorage(engine: RouterEngine(routes: routes)))
+        }
         self.presentationModifier = modifier
         self.content = content()
+    }
+}
+
+private final class RouterStorage: ObservableObject {
+    let engine: RouterEngine
+
+    init(engine: RouterEngine) {
+        self.engine = engine
     }
 }
