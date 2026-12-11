@@ -81,6 +81,7 @@ final class RouteScope: Identifiable {
         case native(WeakNativePresentation)
     }
     @ObservationIgnored private var presentationCompletion: PresentationCompletion = .host
+    @ObservationIgnored private(set) var nativePresentationGeneration = 0
     @ObservationIgnored private var host: Host?
     @ObservationIgnored private var routingHosts = OrderedStorage<RoutePresentationHostID, RoutingHost>()
     @ObservationIgnored private var hookSources: [AnyHashable: [AnyHookDeclaration]] = [:]
@@ -144,6 +145,15 @@ final class RouteScope: Identifiable {
         return false
     }
 
+    func endNativePresentationForRehosting() {
+        nativePresentationGeneration += 1
+        if case .native(let owner) = presentationCompletion {
+            presentationCompletion = .native(WeakNativePresentation(value: nil))
+            owner.value?.beginDismissal(of: ObjectIdentifier(self))
+            checkReadiness()
+        }
+    }
+
     var hostID: UUID? { host?.id }
 
     var presentationOrigin: RouteScope? {
@@ -204,7 +214,8 @@ extension RouteScope {
                      "A destination's presentation is fixed before it enters navigation state.")
         presentation = RouteScopePresentation(
             origin: origin,
-            nativeHost: declaration.presentationKind.isModal ? origin.stableModalHost : origin,
+            nativeHost: declaration.isGlobal ? origin.globalModalHost
+                : declaration.presentationKind.isModal ? origin.stableModalHost : origin,
             declaration: declaration
         )
     }
@@ -260,6 +271,20 @@ extension RouteScope {
 
     func removeContinuation(in path: RoutePath) {
         if continuation?.owningPath === path { continuation = nil }
+    }
+
+    /// Reconnect a detached global and its entire continuation without replacing any destination.
+    func reattachGlobal(after landing: RouteScope, hostedBy host: RouteScope) {
+        guard let declaration = presentationDeclaration, let oldPath = owningPath else { return }
+        let suffix = sequence(first: self) { $0.next(in: oldPath) }
+        let newPath = landing.routePath
+        // The continuation still uses its old path while we discover it.
+        for scope in Array(suffix) { scope.owningPath = newPath }
+        previousRouteScope = landing
+        presentation = RouteScopePresentation(origin: landing, nativeHost: host, declaration: declaration)
+        precondition(landing.continuation == nil)
+        landing.continuation = self
+        if landing.lane.modal !== self { landing.lane.present(self) }
     }
 
 }

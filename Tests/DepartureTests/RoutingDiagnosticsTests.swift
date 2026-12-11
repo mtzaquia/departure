@@ -89,6 +89,20 @@ import Testing
         #expect(calls == 0)
     }
 
+    @Test func aCapturedCurrentUnwindRejectsAPayloadAfterItsSourceLeaves() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testPush(testDestination(SettingsRoute.self))
+        })
+        await engine.present(SettingsRoute())
+        let source = try #require(engine.tree.rootPath.last)
+        let unwind = engine.unwindRouteAction(from: source)
+        #expect(await unwind())
+        #expect(!(await unwind(payload: "private result")))
+        let warning = DepartureWarningEvent.unwindPayloadSourceRemoved(payloadType: String.self)
+        #expect(warning.renderedMessage ==
+            "[unwind] ⊘ could not deliver String unwind payload — the captured source left navigation")
+    }
+
     @Test func payloadFreeAndConflictingHandlerLookupsUseTheirExistingDiagnostics() async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             testPush(testDestination(SettingsRoute.self))

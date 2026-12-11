@@ -203,16 +203,17 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
             let routePath = router.tree.routePath(containing: presentationScope),
             routePath.scopes.contains(where: { $0 === presentationScope }),
             let retained = routePath.scope(before: presentationScope),
-            presentationScope.presentationDeclaration?.presentationKind == .push,
-            isActivePresentationPath(routePath, in: router)
+            presentationScope.presentationDeclaration?.presentationKind == .push
         else {
             return nil
         }
 
+        let plan = router.nativeDismissalPlan(for: presentationScope, retaining: retained)
+        guard isActivePresentationPath(routePath, in: router) || plan.survivingGlobal != nil else { return nil }
         return PendingDismissal(
             scope: presentationScope,
             retainedScope: retained,
-            unwindPlan: RouteTree.UnwindPlan(retaining: [retained]),
+            unwindPlan: plan,
             presentationOriginID: presentationScope.presentationOrigin.map(ObjectIdentifier.init)
         )
     }
@@ -223,13 +224,13 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
               dismissal.routePath.scopes.contains(where: { $0 === scope }),
               dismissal.routePath.scope(before: scope) === dismissal.retainedScope,
               scope.presentationDeclaration?.presentationKind == .push,
-              scope.presentationOrigin.map(ObjectIdentifier.init) == dismissal.presentationOriginID,
-              isActivePresentationPath(dismissal.routePath, in: router)
+              scope.presentationOrigin.map(ObjectIdentifier.init) == dismissal.presentationOriginID
         else {
             return false
         }
 
-        let currentPlan = RouteTree.UnwindPlan(retaining: [dismissal.retainedScope])
+        let currentPlan = router.nativeDismissalPlan(for: scope, retaining: dismissal.retainedScope)
+        guard isActivePresentationPath(dismissal.routePath, in: router) || currentPlan.survivingGlobal != nil else { return false }
         return hasSameStructure(dismissal.unwindPlan, currentPlan)
     }
 
@@ -261,11 +262,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
     }
 
     private func complete(_ dismissal: PendingDismissal, in router: RouterEngine) {
-        router.performPresentationDismissalUnwind(
-            for: dismissal.scope,
-            in: dismissal.retainedScope,
-            plan: dismissal.unwindPlan
-        )
+        router.performPresentationDismissalUnwind(for: dismissal.scope)
     }
 
     private func cancelViewExitWatchdog(for routeScope: RouteScope) {
@@ -276,7 +273,8 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
         _ first: RouteTree.UnwindPlan,
         _ second: RouteTree.UnwindPlan
     ) -> Bool {
-        guard first.retainedScopes.count == second.retainedScopes.count,
+        guard first.survivingGlobal === second.survivingGlobal,
+              first.retainedScopes.count == second.retainedScopes.count,
               first.preservedPaths.count == second.preservedPaths.count,
               first.removedScopes.elementsEqual(second.removedScopes, by: { $0 === $1 })
         else {

@@ -191,16 +191,69 @@ struct GlobalMapTests {
         #expect(engine.root.path.isEmpty)
     }
 
-    @Test func nativeAncestorWritebackReconcilesGlobalDescendants() async {
+    @Test func nativeSheetWritebackKeepsTheGlobalAndItsChild() async throws {
         let owner = fixture(), engine = owner.engine
         await owner.current.present(AppModal())
+        let modal = engine.currentRouteScope
         let binding = engine.routePresentationBinding(from: engine.root, matching: .sheet)
+        await owner.current.present(AppDetail())
+        let detail = engine.currentRouteScope
         await owner.current.present(Lock())
+        let lock = engine.currentRouteScope
+        let unwind = engine.unwindRouteAction(from: lock)
+        var result: String?
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(Lock.self, expecting: String.self) { result = $0 }.declaration
+        ])
+        await owner.current.present(Help())
+        let child = engine.currentRouteScope
+
         binding.wrappedValue = nil
-        #expect(engine.root.path.isEmpty)
+        try #require(!modal.belongs(to: engine.tree))
+        #expect(!detail.belongs(to: engine.tree))
+        #expect(engine.root.path.first === lock)
+        #expect(lock.presentationOrigin === engine.root)
+        #expect(engine.currentRouteScope === child)
+        #expect(child.previousRouteScope === lock)
+        #expect(engine.routePhase(for: child) == .active)
+        #expect(await engine.unwindRouteAction(from: child)())
+        #expect(engine.currentRouteScope === lock)
+        #expect(engine.routePhase(for: lock) == .active)
+        #expect(await unwind(payload: "unlocked"))
+        #expect(result == "unlocked")
+        #expect(engine.currentRouteScope === engine.root)
     }
 
-    @Test func nativeAncestorDismissalNotifiesBeforeRemovingGlobalDescendants() async throws {
+    @Test func nativePopMovesAGlobalOutOfABranchOwnedByThePoppedDestination() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            testPush(testDestination(Outside.self)) {
+                Branches { Branch("detail") {} }
+            }
+            GlobalMap {
+                testCover(testDestination(Lock.self)) { testSheet(testDestination(Help.self)) }
+            }
+        })
+        let router = Router(engine: engine, scope: engine.root)
+        await router.present(Outside())
+        let detail = try #require(engine.root.path.last)
+        let branch = try #require(detail.branchScopes["detail"])
+        await router.present(Lock())
+        let lock = engine.currentRouteScope
+        let close = engine.unwindRouteAction(from: lock)
+        #expect(lock.routePath === branch.path)
+        await engine.present(Help())
+        let child = engine.currentRouteScope
+
+        engine.routePresentationBinding(from: engine.root, matching: .push).wrappedValue = nil
+        #expect(!detail.belongs(to: engine.tree))
+        #expect(!branch.belongs(to: engine.tree))
+        #expect(engine.root.path.scopes.map(ObjectIdentifier.init) == [lock, child].map(ObjectIdentifier.init))
+        #expect(engine.currentRouteScope === child)
+        #expect(await close())
+        #expect(engine.currentRouteScope === engine.root)
+    }
+
+    @Test func nativeAncestorDismissalNotifiesBeforeMovingTheGlobal() async throws {
         let owner = fixture(), engine = owner.engine
         var notified = false
         engine.root.installHookDeclarations(hookDeclarations: [UnwindHandler(AppModal.self) { [weak engine] in
@@ -212,8 +265,51 @@ struct GlobalMapTests {
         await owner.current.present(Lock())
 
         engine.nativePresentationDidDismiss(modal)
-        try await waitUntil { engine.root.path.isEmpty && !engine.isNavigating }
+        try await waitUntil { !modal.belongs(to: engine.tree) && !engine.isNavigating }
         #expect(notified)
+        #expect(engine.currentRouteScope.route is Lock)
+        #expect(engine.root.path.count == 1)
+    }
+
+    @Test func nativePopBeneathAGlobalPreservesItsCaptureAndResult() async throws {
+        let owner = fixture(), engine = owner.engine
+        let rootHost = installPresentationHost(engine.root, in: engine)
+        await owner.root.present(Outside())
+        let detail = engine.currentRouteScope
+        installPresentationHost(detail, in: engine)
+        let pop = engine.routePresentationBinding(from: engine.root, matching: .push)
+        var popCount = 0
+        var result: String?
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(Outside.self) { popCount += 1 }.declaration,
+            UnwindHandler(Lock.self, expecting: String.self) { result = $0 }.declaration
+        ])
+        await owner.root.present(Lock())
+        let lock = engine.currentRouteScope
+        let unwind = owner.current
+        let lifetime = NativePresentationLifetime()
+        lifetime.synchronize(engine.routePresentation(from: engine.root, matching: .cover(.fade), hostedBy: rootHost))
+        lifetime.didAdmitPresentation(of: ObjectIdentifier(lock))
+
+        pop.wrappedValue = nil
+        try await waitUntil { !detail.belongs(to: engine.tree) }
+        engine.routeScopeDidLeaveView(detail)
+        try await waitUntil { !engine.isNavigating }
+        #expect(popCount == 1)
+        #expect(engine.currentRouteScope === lock)
+        #expect(engine.routePhase(for: lock) == .active)
+        #expect(engine.routePresentation(from: engine.root, matching: .cover(.fade), hostedBy: rootHost)?.scope === lock)
+        #expect(lifetime.isPresented)
+        await owner.root.present(Lock())
+        #expect(engine.currentRouteScope === lock)
+
+        let close = Task { await unwind.unwind(.current, payload: "unlocked") }
+        try await waitUntil { !lock.belongs(to: engine.tree) }
+        lifetime.synchronize(nil)
+        lifetime.completeDismissal(of: ObjectIdentifier(lock), in: engine)
+        #expect(await close.value)
+        #expect(result == "unlocked")
+        #expect(engine.currentRouteScope === engine.root)
     }
 
     @Test func equalActiveGlobalRequestRetainsTheExactInstance() async {
@@ -561,18 +657,68 @@ struct GlobalMapTests {
         #expect(engine.currentRouteScope.route is Outside)
     }
 
-    @Test func nativeLifetimeReconcilesAncestorDismissalWithGlobalDescendants() async {
-        let owner = fixture(), engine = owner.engine
-        await owner.current.present(AppModal())
-        let modal = engine.currentRouteScope
+    @Test(arguments: [RoutePresentationKind.sheet, .cover(.slide)])
+    func nativeModalDismissalRehostsTheSameGlobalAfterTeardown(style: RoutePresentationKind) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            if style == .sheet { testSheet(testDestination(AppModal.self)) }
+            else { testCover(testDestination(AppModal.self)) }
+            GlobalMap {
+                testCover(testDestination(Lock.self)) { testSheet(testDestination(Help.self)) }
+            }
+        })
+        let router = Router(engine: engine, scope: engine.root)
+        var dismissals = 0
+        var result: String?
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(AppModal.self) { dismissals += 1 }.declaration,
+            UnwindHandler(Lock.self, expecting: String.self) { result = $0 }.declaration
+        ])
+        await router.present(AppModal())
+        let lower = engine.currentRouteScope
         let lifetime = NativePresentationLifetime()
-        lifetime.synchronize(.init(scope: modal))
-        lifetime.didAdmitPresentation(of: ObjectIdentifier(modal))
-        await owner.current.present(Lock())
-        lifetime.requestDismissal(of: ObjectIdentifier(modal), in: engine)
+        lifetime.synchronize(.init(scope: lower))
+        let lowerID = ObjectIdentifier(lower)
+        lifetime.didAdmitPresentation(of: lowerID)
+        await router.present(Lock())
+        let global = engine.currentRouteScope
+        let unwind = engine.unwindRouteAction(from: global)
+        let oldNative = NativePresentationLifetime()
+        oldNative.synchronize(.init(scope: global))
+        oldNative.didAdmitPresentation(of: ObjectIdentifier(global))
+        await Router(engine: engine, scope: global).present(Help())
+        let child = engine.currentRouteScope
+        let oldChild = NativePresentationLifetime()
+        oldChild.synchronize(.init(scope: child))
+        oldChild.didAdmitPresentation(of: ObjectIdentifier(child))
+
+        lifetime.requestDismissal(of: lowerID, in: engine)
+        // SwiftUI can report the child's exit before the lower handler commits.
+        oldChild.completeDismissal(of: ObjectIdentifier(child), in: engine)
+        try await waitUntil { !lower.belongs(to: engine.tree) }
+        #expect(dismissals == 1)
         #expect(!lifetime.isPresented)
-        #expect(engine.root.path.isEmpty)
-        lifetime.completeDismissal(of: ObjectIdentifier(modal), in: engine)
+        #expect(engine.currentRouteScope === child)
+        #expect(engine.routePresentation(from: engine.root, matching: .cover(.slide)) == nil)
+        lifetime.completeDismissal(of: lowerID, in: engine)
+        try await waitUntil { !engine.isNavigating }
+
+        let replacementHost = NativePresentationLifetime()
+        replacementHost.synchronize(engine.routePresentation(from: engine.root, matching: .cover(.slide)))
+        #expect(replacementHost.presentation?.scope === global)
+        oldNative.completeDismissal(of: ObjectIdentifier(global), in: engine)
+        #expect(global.belongs(to: engine.tree))
+        #expect(engine.currentRouteScope === child)
+        #expect(await engine.unwindRouteAction(from: child)())
+        #expect(engine.currentRouteScope === global)
+        #expect(engine.routePhase(for: global) == .active)
+        await router.present(Lock())
+        #expect(engine.currentRouteScope === global)
+        let dismissal = Task { await unwind(payload: "unlocked") }
+        try await waitUntil { !global.belongs(to: engine.tree) }
+        replacementHost.synchronize(nil)
+        #expect(await dismissal.value)
+        #expect(result == "unlocked")
+        #expect(engine.currentRouteScope === engine.root)
     }
 
     @Test func globalOverBranchSheetDefersItsDismissalUntilTheLastGlobalLeaves() async throws {

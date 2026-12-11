@@ -59,11 +59,12 @@ extension RouterEngine {
 
     func routePresentation(from host: RouteScope, matching style: RoutePresentationKind,
                            hostedBy hostID: RoutePresentationHostID? = nil) -> PresentedRoute? {
-        guard !host.hasConflictingPresentationHosts,
+        guard !host.hasConflictingPresentationHosts, !isRehostingPresentation(in: host),
               hostID == nil || host.presentationHostID == hostID else { return nil }
         if tree.routePath(containing: host) != nil {
             if style.isModal, let modal = host.lane.modal,
                modal.presentation?.nativeHost === host, modal.presentationDeclaration?.presentationKind == style {
+                if isRehostingPresentation(in: modal) { return nil }
                 if let branch = host.branchID, let parent = host.parent,
                    !parent.participates(inBranch: branch), !hasGlobalPresentation(startingAt: modal) { return nil }
                 return PresentedRoute(scope: modal)
@@ -79,6 +80,13 @@ extension RouterEngine {
         return outgoing.presentation
     }
 
+    private func isRehostingPresentation(in scope: RouteScope) -> Bool {
+        navigationOperations.contains { operation in
+            guard let global = operation.rehostingGlobal else { return false }
+            return scope.ancestry.contains { $0 === global }
+        }
+    }
+
     func pushPresentationDismissalDisablesAnimations(from scope: RouteScope?, hostedBy hostID: RoutePresentationHostID? = nil) -> Bool {
         let scope = scope ?? root
         guard hostID == nil || scope.presentationHostID == hostID else { return false }
@@ -89,9 +97,15 @@ extension RouterEngine {
     /// decide whether interactive dismissal is available and which routing commands to issue.
     func nativePresentationDidDismiss(_ scope: RouteScope) {
         guard scope.belongs(to: tree), scope.presentationDeclaration?.presentationKind.isModal == true,
-              let retained = scope.routePath.scope(before: scope) else { return }
-        performPresentationDismissalUnwind(for: scope, in: retained,
-            plan: RouteTree.UnwindPlan(retaining: [retained]))
+              !isRehostingPresentation(in: scope) else { return }
+        // If a lower native dismissal is entering its handler, callbacks from
+        // the hierarchy being replaced do not dismiss its surviving globals.
+        if navigationOperations.contains(where: { operation in
+            guard case .preparingUnwind(let plan) = operation.stage, let global = plan.survivingGlobal,
+                  global.presentation?.nativeHost !== nativeHostForSurvivingGlobal(in: plan) else { return false }
+            return scope.ancestry.contains { $0 === global }
+        }) { return }
+        performPresentationDismissalUnwind(for: scope)
     }
 
     private func dismissPresentation(_ presentation: PresentedRoute) {
@@ -99,8 +113,7 @@ extension RouterEngine {
         guard scope.belongs(to: tree), let declaration = scope.presentationDeclaration else { return }
         if ios17NavigationStackPushWorkaround?.interceptDismissal(of: presentation,
             matching: declaration.presentationKind, in: self) == true { return }
-        guard let retained = scope.routePath.scope(before: scope) else { return }
-        performPresentationDismissalUnwind(for: scope, in: retained,
-            plan: RouteTree.UnwindPlan(retaining: [retained]))
+        if declaration.presentationKind.isModal { nativePresentationDidDismiss(scope) }
+        else { performPresentationDismissalUnwind(for: scope) }
     }
 }

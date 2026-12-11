@@ -68,6 +68,7 @@ enum DepartureWarningEvent {
     case branchPresentationWaitingForHost(routeType: any Route.Type, branch: AnyHashable, container: RouteScope)
     case unwindRouteTargetMissing(target: RouterEngine.UnwindSelection)
     case unwindPayloadUnhandled(routeType: any Route.Type, payloadType: Any.Type)
+    case unwindPayloadSourceRemoved(payloadType: Any.Type)
 
     var renderedMessage: String {
         let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
@@ -95,7 +96,7 @@ enum DepartureWarningEvent {
         case .routeDroppedNoDeclaration: "route"
         case .branchTargetMissing, .branchContainerMissing, .branchRoutingTargetMissing,
              .branchPresentationWaitingForHost: "branch"
-        case .unwindRouteTargetMissing, .unwindPayloadUnhandled: "unwind"
+        case .unwindRouteTargetMissing, .unwindPayloadUnhandled, .unwindPayloadSourceRemoved: "unwind"
         }
     }
 
@@ -130,6 +131,8 @@ enum DepartureWarningEvent {
         case let .unwindPayloadUnhandled(routeType, payloadType):
             return "unwound \(String(describing: routeType)) without delivering its "
                 + "\(String(describing: payloadType)) payload — no matching UnwindHandler"
+        case let .unwindPayloadSourceRemoved(payloadType):
+            return "could not deliver \(String(describing: payloadType)) unwind payload — the captured source left navigation"
         }
     }
 

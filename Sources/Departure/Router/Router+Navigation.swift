@@ -405,14 +405,20 @@ extension RouterEngine {
             && (!branch.isAvailableForPresentation || !match.presentingScope.isAvailableForPresentation)
     }
 
-    func applyUnwindPlan(_ plan: RouteTree.UnwindPlan) {
-        let effects = plan.retainedScopes.map { scope in
-            (scope: scope, removedCount: scope.routePath.scopesRemoved(after: scope).count)
-        }
-
+    func applyUnwindPlan(_ plan: RouteTree.UnwindPlan, hostingGlobalAt nativeHost: RouteScope? = nil) {
+        precondition(plan.survivingGlobal == nil || (plan.retainedScopes.count == 1 && nativeHost != nil))
+        var effects: [(scope: RouteScope, removedCount: Int)] = []
         mutateRouteGraph {
-            for effect in effects where effect.removedCount > 0 {
-                effect.scope.routePath.keepThrough(effect.scope)
+            let global = plan.survivingGlobal
+            if let global { global.previousRouteScope?.removeContinuation(in: global.routePath) }
+            for scope in plan.retainedScopes {
+                let path = scope.routePath
+                let count = path.scopesRemoved(after: scope).count
+                effects.append((scope, count))
+                if count > 0 { path.keepThrough(scope) }
+            }
+            if let global, let landing = plan.retainedScopes.first, let nativeHost {
+                global.reattachGlobal(after: landing, hostedBy: nativeHost)
             }
         }
 
@@ -499,12 +505,14 @@ extension RouterEngine {
         payload: Any? = nil,
         in targetScope: RouteScope? = nil,
         registeredDelivery: RouteScope.UnwindHandlerDelivery? = nil,
-        isNativeDismissal: Bool = false,
+        nativeDismissalGeneration: Int? = nil,
         logsCompletion: Bool = false
     ) async -> Bool {
         defer { finishNavigationOperation(operation) }
         if case .preparingUnwind = operation.stage {
-            guard let source, isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
+            guard let source, nativeDismissalGeneration != nil || (!Task.isCancelled && source.belongs(to: tree)) else {
+                return false
+            }
             let delivery: RouteScope.UnwindHandlerDelivery?
             let warning: DepartureWarningEvent?
             if let registeredDelivery {
@@ -518,10 +526,16 @@ extension RouterEngine {
                 if let delivery { source.releaseUnwindHandlerDelivery(delivery) }
             }
             if let delivery { await delivery.entry.value }
-            // Native dismissal must reconcile even if the source left navigation
-            // during notification. Explicit commands still require a live caller.
-            guard isNativeDismissal || (!Task.isCancelled && source.belongs(to: tree)) else { return false }
-            commitNavigationOperation(operation)
+            // A native callback can outlive the route or native host it came from.
+            // Recompute the removal from the exact live occurrence after notification.
+            if let nativeDismissalGeneration {
+                guard source.nativePresentationGeneration == nativeDismissalGeneration,
+                      source.belongs(to: tree), let landing = source.previousRouteScope else { return false }
+                commitNavigationOperation(operation, updatedUnwindPlan: nativeDismissalPlan(for: source, retaining: landing))
+            } else {
+                guard !Task.isCancelled && source.belongs(to: tree) else { return false }
+                commitNavigationOperation(operation)
+            }
             if let warning, !source.belongs(to: tree) { log.departureWarning(warning) }
         }
         await waitForNavigationOperation(operation)
@@ -533,13 +547,22 @@ extension RouterEngine {
     }
 
     /// Capture outgoing projections before cutting their owning edges in the live tree.
-    func commitNavigationOperation(_ operation: NavigationOperation, preservesModalPresentationBindings: Bool = true) {
-        guard let plan = operation.commit() else { return }
+    func commitNavigationOperation(_ operation: NavigationOperation, preservesModalPresentationBindings: Bool = true,
+                                   updatedUnwindPlan: RouteTree.UnwindPlan? = nil) {
+        guard let plan = operation.commit(updatedUnwindPlan: updatedUnwindPlan) else { return }
         let outgoing = outgoingPresentations(for: plan, preservesModalPresentationBindings: preservesModalPresentationBindings)
         if outgoing.values.contains(where: { $0.retainsBinding || $0.disablesAnimation }) {
             operation.outgoing = outgoing
         }
-        applyUnwindPlan(plan)
+        let nativeHost = nativeHostForSurvivingGlobal(in: plan)
+        if let global = plan.survivingGlobal, global.presentation?.nativeHost !== nativeHost {
+            operation.rehostingGlobal = global
+            // The old native hierarchy can emit callbacks for all of its modals,
+            // including the ones that remain live in the global's subtree.
+            for modal in RouteTree.modalStack(in: global.lane).reversed() { modal.endNativePresentationForRehosting() }
+            global.endNativePresentationForRehosting()
+        }
+        applyUnwindPlan(plan, hostingGlobalAt: nativeHost)
     }
 
     func waitForNavigationOperation(_ operation: NavigationOperation, releasesAfterModal: Bool = false) async {
@@ -738,17 +761,31 @@ extension RouterEngine {
         }
     }
 
-    func performPresentationDismissalUnwind(for sourceScope: RouteScope, in targetScope: RouteScope?, plan: RouteTree.UnwindPlan) {
-        guard !plan.removedScopes.isEmpty else { applyUnwindPlan(plan); return }
+    func nativeDismissalPlan(for source: RouteScope, retaining landing: RouteScope) -> RouteTree.UnwindPlan {
+        RouteTree.UnwindPlan(retaining: [landing], preservingGlobalsAbove: source)
+    }
+
+    func nativeHostForSurvivingGlobal(in plan: RouteTree.UnwindPlan) -> RouteScope? {
+        guard let global = plan.survivingGlobal, let landing = plan.retainedScopes.first else { return nil }
+        if let host = global.presentation?.nativeHost, host.lane === landing.lane,
+           landing.ancestry.contains(where: { $0 === host }) { return host }
+        return landing.globalModalHost
+    }
+
+    func performPresentationDismissalUnwind(for sourceScope: RouteScope) {
+        guard let targetScope = sourceScope.previousRouteScope else { return }
+        let plan = nativeDismissalPlan(for: sourceScope, retaining: targetScope)
+        guard !plan.removedScopes.isEmpty else { return }
         let operation = beginNavigationOperation(plan: plan)
         // Register before scheduling so an overlapping explicit unwind can
         // finish its own commit decision without releasing the shared entry.
         let (delivery, _) = beginUnwindHandlerDelivery(for: sourceScope, payload: nil, in: targetScope,
             removing: operation.removedScopes)
         if delivery == nil { commitNavigationOperation(operation) }
+        let generation = sourceScope.nativePresentationGeneration
         Task { @MainActor in
             await performPlannedUnwind(operation, notifying: sourceScope, registeredDelivery: delivery,
-                isNativeDismissal: true, logsCompletion: delivery != nil)
+                nativeDismissalGeneration: generation, logsCompletion: delivery != nil)
         }
     }
 

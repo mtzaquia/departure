@@ -77,6 +77,14 @@ extension RouteScope {
                 && owner.isAvailableForPresentation && owner.presentationHostID != nil
         }?.owner ?? self
     }
+
+    var globalModalHost: RouteScope {
+        let presentingLane = lane
+        // A global can outlive a native pop. Prefer the outermost available
+        // presentation host within its lane, while keeping logical ancestry.
+        let hosts = ancestry.reversed().filter { $0.lane === presentingLane && $0.presentationHostID != nil }
+        return hosts.first(where: \.isAvailableForPresentation) ?? hosts.first ?? self
+    }
 }
 
 // MARK: - Selection

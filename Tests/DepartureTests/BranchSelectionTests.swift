@@ -183,7 +183,7 @@ import Testing
         try #require(cover.route is BranchGlobalCover)
         #expect(cover.presentationOrigin === presenter)
         let captured = Router(engine: engine, scope: cover)
-        let binding = engine.routePresentationBinding(from: presenter, matching: .cover(.slide))
+        let binding = engine.routePresentationBinding(from: engine.root, matching: .cover(.slide), hostedBy: owner)
         #expect(binding.wrappedValue?.scope === cover)
 
         switch method {
@@ -208,6 +208,46 @@ import Testing
         #expect(received == "unlocked")
         #expect(engine.currentRouteScope === wallet.activeLocalScope)
         #expect(home.activeLocalScope === presenter)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func nativePopAndExclusiveBranchSwitchKeepTheGlobal(switchFirst: Bool, stagesNativePop: Bool) async throws {
+        let engine = modalFixture()
+        if stagesNativePop { engine.ios17NavigationStackPushWorkaround = IOS17NavigationStackPushWorkaround() }
+        let router = Router(engine: engine, scope: engine.root)
+        let home = try #require(engine.root.branchScopes["first"])
+        let wallet = try #require(engine.root.branchScopes["second"])
+        let owner = RoutePresentationHostID()
+        let selection = Selection("first")
+        bind(selection, owner: owner, in: engine)
+        await router.present(First())
+        let detail = engine.currentRouteScope
+        engine.routeScopeDidInstallInView(detail)
+        let pop = engine.routePresentationBinding(from: home, matching: .push)
+        var result: String?
+        home.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(BranchGlobalCover.self, expecting: String.self) { result = $0 }.declaration
+        ])
+        await router.present(BranchGlobalCover())
+        let global = engine.currentRouteScope
+        let close = engine.unwindRouteAction(from: global)
+
+        if !switchFirst { pop.wrappedValue = nil }
+        selection.value = "second"
+        engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
+        if switchFirst { pop.wrappedValue = nil }
+        engine.routeScopeDidLeaveView(detail)
+        for _ in 0..<1000 where detail.belongs(to: engine.tree) || engine.isNavigating { await Task.yield() }
+
+        #expect(!detail.belongs(to: engine.tree))
+        #expect(global.previousRouteScope === home)
+        #expect(engine.currentRouteScope === global)
+        #expect(engine.routePhase(for: global) == .active)
+        await router.present(BranchGlobalCover())
+        #expect(engine.currentRouteScope === global)
+        #expect(await close(payload: "unlocked"))
+        #expect(result == "unlocked")
+        #expect(engine.currentRouteScope === wallet)
     }
 
     @Test func successorModalWaitsForBranchDismissalToFinish() async throws {

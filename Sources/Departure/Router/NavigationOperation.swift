@@ -52,6 +52,7 @@ extension RouterEngine {
         @ObservationIgnored private(set) var stage: Stage
         @ObservationIgnored private var completion: CheckedContinuation<RouteScope?, Never>?
         var outgoing: [PresentationKey: Outgoing] = [:]
+        var rehostingGlobal: RouteScope?
 
         var plan: RouteTree.UnwindPlan? {
             switch stage {
@@ -86,9 +87,10 @@ extension RouterEngine {
         init(awaitingHost presentation: Presentation) { stage = .awaitingHost(presentation) }
 
         /// Committing twice must not reapply a captured plan to a changed tree.
-        func commit() -> RouteTree.UnwindPlan? {
+        func commit(updatedUnwindPlan: RouteTree.UnwindPlan? = nil) -> RouteTree.UnwindPlan? {
             switch stage {
-            case .preparingUnwind(let plan):
+            case .preparingUnwind(let original):
+                let plan = updatedUnwindPlan ?? original
                 stage = .unwinding(plan, destination: nil)
                 return plan
             case .preparingPresentation(let plan, let presentation):

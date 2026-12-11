@@ -30,8 +30,9 @@ final class RouteTree {
         let removedScopes: [RouteScope]
         let retainedScopes: [RouteScope]
         let preservedPaths: [PreservedRoutePath]
+        let survivingGlobal: RouteScope?
 
-        init(retaining scopes: [RouteScope] = []) {
+        init(retaining scopes: [RouteScope] = [], preservingGlobalsAbove source: RouteScope? = nil) {
             var retained: [RouteScope] = []
             for scope in scopes {
                 if let index = retained.firstIndex(where: { $0.routePath === scope.routePath }) {
@@ -57,7 +58,18 @@ final class RouteTree {
                         PreservedRoutePath(routePath: $0, scopes: $0.scopes)
                     }
             }
-            self.preservedPaths = outgoingPaths.filter { !$0.scopes.isEmpty }
+            let global = source.flatMap { source in
+                outgoingPaths.lazy.flatMap(\.scopes).first {
+                    $0 !== source && $0.presentationDeclaration?.isGlobal == true
+                }
+            }
+            survivingGlobal = global
+            self.preservedPaths = outgoingPaths.compactMap { path in
+                let removed = global.map { global in
+                    path.scopes.filter { !$0.ancestry.contains(where: { $0 === global }) }
+                } ?? path.scopes
+                return removed.isEmpty ? nil : PreservedRoutePath(routePath: path.routePath, scopes: removed)
+            }
             self.removedScopes = self.preservedPaths.flatMap(\.scopes)
         }
     }

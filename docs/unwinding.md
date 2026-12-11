@@ -17,7 +17,7 @@ await router.unwind(.nearestModal)
 
 Modal and route-type lookup follow the captured source's navigation ancestry. Use `.nearestModal` to dismiss a sheet or cover from the root of a column inside it.
 
-A global route uses ordinary captured dismissal. Its captured action stays valid across exclusive branch switches and still delivers results through its original unwind ancestry. Dismissing the global reveals the selected branch. A captured ancestor action can remove the global and its descendants. The permanent application root cannot be dismissed.
+A global route's captured action stays valid across exclusive branch switches and native dismissals beneath it. After a native dismissal, its result is routed from the new landing scope. An explicit ancestor unwind or `resetToRoot()` can remove the global and its descendants. The permanent application root cannot be dismissed.
 
 `unwind` returns whether the request was accepted and finishes after native teardown. Await it before continuing a flow. If the unwind removes the requesting destination, obtain a fresh router from the owning `RootRouter` for the next presentation:
 
@@ -105,13 +105,15 @@ await unwindRoute(payload: SaveResult.saved)
 
 SwiftUI’s `dismiss()` follows the same payload-free unwind path and triggers a matching handler.
 
-Handlers report explicit unwind or dismissal requests, including native Back. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations. The automatic dismissal of a branch's modal after deselection also leaves handlers uncalled.
+Handlers report explicit unwind or dismissal requests, including native Back. A native dismissal beneath a global reports the dismissed destination and keeps the global available to deliver its own result later. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations. The automatic dismissal of a branch's modal after deselection also leaves handlers uncalled.
 
 Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. If the handler suspends to do asynchronous work, the unwind can finish before that work completes. A presentation requested by the handler waits for unwind completion, then checks whether its captured source is still live and whether the route has an eligible declaration.
 
 Overlapping requests that match the same handler for the same outgoing route share one callback entry. If an unwind is cancelled after its handler starts, a later retry can notify the handler again.
 
 Handlers are found from the surviving landing scope toward the application root. Only the first matching handler receives the notification and payload. An inactive scope can receive the notification if it survives the unwind.
+
+A payload-bearing `.current` request from a captured scope that has already left a live router returns `false` and warns in Release builds as well as Debug builds. The warning identifies the payload type and omits the value.
 
 An outgoing scope stops participating when it leaves navigation, even if its view is retained for dismissal. Multiple `.hooks` modifiers compose handlers keyed by route and expected payload type. A `String` handler and an `Int` handler for the same route coexist; duplicating the `String` key warns and disables only that key until one declaration remains. A conflicting applicable key stops lookup, including fallback to ancestors. A different payload key does not shadow a matching ancestor handler.
 

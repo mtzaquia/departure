@@ -29,7 +29,8 @@ final class RouteLane {
 
     var modal: RouteScope? {
         access(keyPath: \.modal)
-        guard let occupant, let tree = owner?.tree, occupant.belongs(to: tree) else { return nil }
+        guard let occupant, let tree = owner?.tree, occupant.belongs(to: tree),
+              occupant.previousRouteScope?.lane === self else { return nil }
         return occupant
     }
 

@@ -2,4 +2,5 @@
 
 ## Fixed
 
-- Global sheets and covers stay active when switching exclusive branches. Dismissing them still delivers unwind results and reveals the newly selected branch.
+- Global sheets and covers stay active across exclusive branch switches and native dismissals beneath them. Their captured unwinds still deliver results and reveal the surviving destination or newly selected branch.
+- Departure warns in Release builds when a captured `.current` unwind drops a payload because its source has left navigation.
