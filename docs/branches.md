@@ -2,7 +2,7 @@
 
 `Branches` accepts only `Branch` declarations. Put routes shared by the container beside the group in its enclosing map; declare branch-local routes inside each `Branch`.
 
-A branch owns an independent navigation path. `Branches(concurrent:)` declares whether one branch or several branches participate at once; all branches share their enclosing modal lane.
+A branch owns an independent navigation path. By default, only the selected branch participates. Use `Branches(concurrent: true)` when several branches can participate at once. In both modes, the branches share one sheet or cover at each modal level.
 
 A scope accepts exactly one `Branches` group, including through composed `RouteMap` values. Declare `Branch` values inside that group. To compose features, put their maps inside the corresponding `Branch` builders. Multiple groups report a diagnostic and disable that scope's branch container; sibling route declarations remain available.
 
@@ -53,7 +53,11 @@ Definitions outside `Branch` belong to the enclosing container. Route builders c
 await router.branch(AppTab.wallet).present(TransactionRoute())
 ```
 
-Obtaining a branch router leaves selection unchanged. An accepted route activates its branch; rejected requests, missing declarations, and reroutes to common ancestors do not activate the original target. Plain requests discover mapped branches after local and enclosing matches.
+Obtaining a branch router leaves selection unchanged. An accepted route activates its branch. Rejected requests, missing declarations, and reroutes to common ancestors leave the original target alone.
+
+In the map above, Home can use `await router.present(TransactionRoute())` because Wallet is the only branch with that entry point. If two other tabs offer the same route and neither is selected, the request stops with a diagnostic. Use the explicit form above to choose Wallet. Reordering those tabs never breaks the tie.
+
+Suppose Wallet has pushed a transaction that declares an Edit screen. Home cannot open Edit through plain discovery, even when Wallet is selected in a split view. Use `router.branch(AppTab.wallet)` to address Wallet's current flow. The transaction must already exist for its child declaration to be available.
 
 If a branch-switching presentation would displace a global, Departure selects the new branch and waits for the global to leave before presenting the requested route. The pending request can still be cancelled or superseded.
 
@@ -96,7 +100,7 @@ Keep concurrency enabled across size classes. It describes the container, indepe
 
 A branch's root replacement changes its selection without a Back entry. A different value clears that slot's descendants; an equal value retains its scope and unwinds descendants. Removing it reveals the original branch content. Other columns retain their paths.
 
-A sheet or cover in one branch replaces another modal in the same lane. Modals are not confined to column bounds. Nested modal destinations create the next lane, which remains shared by their own branches.
+A modal can extend beyond its column. If the list column presents a sheet and the detail column presents a cover, the cover replaces the sheet. Both columns keep their push history. A sheet can present another modal above itself, and any branches inside the sheet share that next level.
 
 The [split-view sample](../SampleApp/SampleApp/Views/SplitBranchesView.swift) exercises targeted pushes, replacement selections, and detail-owned covers.
 

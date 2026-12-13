@@ -21,104 +21,104 @@
 //
 
 extension RouteTree {
+    typealias Target = RouterEngine.ResolvedRouteTarget
+
     func resolvePresentation(
         of route: any Route, from source: RouteScope? = nil, includingBranches: Bool = true
-    ) -> DeclarationBinding<RouterEngine.ResolvedRouteTarget>? {
-        guard let candidate = lookupDeclaration(
-            for: type(of: route), from: source ?? currentRouteScope, includingBranches: includingBranches
-        ) else { return nil }
+    ) -> DeclarationBinding<Target>? {
+        let source = source ?? currentRouteScope
+        let type = type(of: route)
+        if let global = root.definitions.globals?.routeBinding(for: type) {
+            return global.map { plan($0, at: currentRouteScope, strategy: .global) }
+        }
 
-        return candidate.binding.map { declaration in
-            switch candidate.placement {
-            case .foreground:
-                let presenter = foregroundPresenter(for: route, declaration: declaration)
-                return .init(presentingScope: presenter, declaringScope: presenter,
-                    declaration: declaration, lookupStrategy: .global)
-            case let .scoped(presentingScope, declaringScope, strategy):
-                return .init(presentingScope: presentingScope, declaringScope: declaringScope,
-                    declaration: declaration, lookupStrategy: strategy)
+        for scope in source.ancestry {
+            let strategy: Target.LookupStrategy = scope === root ? .rootDeclarations : .currentPath
+            if includingBranches, let selected = scope.selectedBranchScope, source.path === scope.path {
+                // A container and its overlays can reach the selected flow.
+                // A sibling's router lives on a different path.
+                let endpoint = selected.branchEndpoint
+                if endpoint !== selected, let binding = endpoint.definitions.routeBinding(for: type) {
+                    return binding.map { plan($0, at: endpoint, container: scope, strategy: .selectedBranch) }
+                }
+                if let binding = selected.definitions.routeBinding(for: type) {
+                    return binding.map { plan($0, at: selected, container: scope, strategy: strategy) }
+                }
             }
+            if let binding = scope.definitions.routeBinding(for: type) {
+                return binding.map { plan($0, at: scope, container: scope.parent, strategy: strategy) }
+            }
+        }
+
+        // A selected entry point wins a tie. Never use declaration order
+        // to choose between other branches, or compare their route values.
+        guard includingBranches else { return nil }
+        for container in source.ancestry where container.activeBranch != nil {
+            let strategy: Target.LookupStrategy = container === root ? .rootDeclarations : .currentPath
+            if let selected = container.selectedBranchScope, let binding = selected.definitions.routeBinding(for: type) {
+                return binding.map { plan($0, at: selected, container: container, strategy: strategy) }
+            }
+            var candidate: (owner: RouteScope, binding: DeclarationBinding<AnyRouteDeclaration>)?
+            for branch in container.branchScopes.values {
+                guard let binding = branch.definitions.routeBinding(for: type) else { continue }
+                guard candidate == nil else { return .conflict }
+                candidate = (branch, binding)
+            }
+            if let candidate {
+                return candidate.binding.map { plan($0, at: candidate.owner, container: container, strategy: strategy) }
+            }
+        }
+        return nil
+
+        func plan(_ declaration: AnyRouteDeclaration, at scope: RouteScope,
+                  container: RouteScope? = nil, strategy: Target.LookupStrategy) -> Target {
+            func matches(_ visit: RouteScope) -> Bool {
+                visit.presentationDeclaration == declaration && visit.route?._isEqual(to: route) == true
+            }
+
+            let presenter: RouteScope
+            let existing: RouteScope?
+            if declaration.isGlobal {
+                existing = scope.ancestry.first { matches($0) }
+                presenter = existing?.presentationOrigin ?? foregroundPresenter(for: declaration, from: scope)
+            } else {
+                // The logical presenter owns one push or replacement, and may
+                // also own the sheet or cover shared at this modal level.
+                presenter = scope
+                let child = declaration.presentationKind.isModal ? scope.modal : scope.continuation
+                if let child, child.presentationOrigin === scope, matches(child) { existing = child }
+                else { existing = nil }
+            }
+            let action: Target.Action
+            if let existing {
+                // A captured router may still point to a visit below another screen.
+                action = existing === source && existing.continuation == nil ? .keep : .reuse(existing)
+            } else {
+                action = .insert
+            }
+            return Target(presentingScope: presenter, declaringScope: container ?? presenter,
+                          declaration: declaration, lookupStrategy: strategy, action: action)
         }
     }
 
-    func declarationIsCurrent(_ match: RouterEngine.ResolvedRouteTarget) -> Bool {
+    func declarationIsCurrent(_ match: Target) -> Bool {
         let definitions = match.declaration.isGlobal ? root.definitions.globals : match.presentingScope.definitions
         return definitions?.routeBinding(for: match.declaration.routeType)?.declaration == match.declaration
     }
 
-    private func foregroundPresenter(for route: any Route, declaration: AnyRouteDeclaration) -> RouteScope {
-        let foreground = currentRouteScope
-        let presentingForeground = foreground.ancestry.first { scope in
-            // A committed destination can mount through its presenter. An unmounted
-            // branch has no presentation origin, so it stops that chain.
+    private func foregroundPresenter(for declaration: AnyRouteDeclaration, from foreground: RouteScope) -> RouteScope {
+        // A new value of the current global replaces it even while it mounts.
+        if foreground.presentationDeclaration == declaration, let origin = foreground.presentationOrigin { return origin }
+        let mounted = foreground.ancestry.first { scope in
             sequence(first: scope) { $0.presentation?.nativeHost }.contains {
                 $0.isAvailableForPresentation && $0.presentationHostID != nil
             }
         }
-        if presentingForeground == nil {
+        guard let mounted else {
             log.departureDebug(.globalRouteWithoutPresentationHost(routeType: declaration.routeType))
+            return foreground
         }
-
-        // Keep existing occurrences in their slots, including a destination
-        // whose native presentation is still mounting.
-        let equal = foreground.ancestry.first {
-            $0.presentationDeclaration == declaration && $0.route?._isEqual(to: route) == true
-        }
-        let current = foreground.presentationDeclaration == declaration ? foreground : presentingForeground
-        return equal?.presentationOrigin
-            ?? (current?.presentationDeclaration == declaration ? current?.presentationOrigin : nil)
-            ?? presentingForeground
-            ?? foreground
+        if mounted.presentationDeclaration == declaration, let origin = mounted.presentationOrigin { return origin }
+        return mounted
     }
-
-    private func lookupDeclaration(
-        for routeType: any Route.Type, from source: RouteScope, includingBranches: Bool
-    ) -> PresentationDeclaration? {
-        if let binding = root.definitions.globals?.routeBinding(for: routeType) {
-            return .init(binding: binding, placement: .foreground)
-        }
-        // A live scope's ancestors and owned branches stay live throughout this
-        // synchronous lookup; no additional membership checks are needed here.
-        for scope in source.ancestry {
-            if let declaration = lookupScopedDeclaration(at: scope) { return declaration }
-        }
-        return nil
-
-        // One ordered search reads definitions without constructing intermediate matches.
-        // Explicit branch handles omit branch look-forward and sibling fallback.
-        func lookupScopedDeclaration(at source: RouteScope) -> PresentationDeclaration? {
-            let selectedRoot = source.selectedBranchScope
-            let selectedDestination = includingBranches ? selectedRoot?.activeLocalScope : nil
-            let locations = [selectedDestination !== selectedRoot ? selectedDestination : nil, source].compactMap { $0 }
-            for location in locations {
-                let owners = includingBranches && location.activeBranch != nil
-                    ? [location.selectedBranchScope, location].compactMap { $0 }
-                        + location.branchScopes.keys.filter { $0 != location.activeBranch }.compactMap { location.branchScopes[$0] }
-                    : [location]
-                for owner in owners {
-                    guard let binding = owner.definitions.routeBinding(for: routeType) else { continue }
-                    let looksForward = location !== source
-                    let presentingScope = looksForward ? location : owner
-                    let declaringScope = looksForward ? source : (owner.branchID == nil ? owner : owner.parent ?? owner)
-                    let strategy: RouterEngine.ResolvedRouteTarget.LookupStrategy = looksForward ? .selectedBranch
-                        : source === root ? .rootDeclarations : .currentPath
-                    return .init(binding: binding, placement: .scoped(
-                        presentingScope: presentingScope, declaringScope: declaringScope, strategy: strategy
-                    ))
-                }
-            }
-            return nil
-        }
-    }
-}
-
-private struct PresentationDeclaration {
-    enum Placement {
-        case foreground
-        case scoped(presentingScope: RouteScope, declaringScope: RouteScope,
-                    strategy: RouterEngine.ResolvedRouteTarget.LookupStrategy)
-    }
-
-    let binding: DeclarationBinding<AnyRouteDeclaration>
-    let placement: Placement
 }

@@ -110,6 +110,8 @@ The earlier `RouteLocation` and command `at:` addressing proposal is superseded.
 
 ## Equality and existing presentations
 
+[Branch discovery](008-branch-discovery-and-reveal.md) chooses a declaration before the planner compares values. A local visit qualifies only when both the compiled declaration and its logical presenter match. For example, an editor sheet cannot fulfill a root push for the same profile. A global can reuse a matching declaration in foreground ancestry. A route without `Equatable` always inserts a new visit on acceptance.
+
 If a request matches an existing equal route eligible under its scope and presentation-owner boundaries, reuse that presentation and unwind its descendants. If it is already the relevant current route with no descendants to remove, the request is a no-op. Once equality is handled, stop rather than append another presentation.
 
 Do not make equality a global deduplication rule across every map definition, branch, or presented instance. Equality reuse respects the requesting scope and the selected presentation path.

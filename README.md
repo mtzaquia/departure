@@ -9,7 +9,7 @@
 
 `Departure` is a SwiftUI routing framework with composable route maps and scoped navigation.
 
-Declare the navigation tree once. Feature modules supply typed destination builders; views bind their place in the tree. Departure finds the nearest eligible declaration, coordinates branches and modal lanes, and unwinds through one shared plan.
+Declare where routes can appear in a map. Each destination gets a router for its place in the navigation tree. Present a route to move forward, or unwind a destination to close it and its children.
 
 - Push, replace, sheet, and cover destinations.
 - Keep domain routes independent of feature views.
@@ -91,6 +91,7 @@ All routes, including fade covers, use ordinary presentation in the existing win
 
 ## Documentation
 
+- [Navigation model](CONTEXT.md) — follow a path through tabs, pushes, and sheets.
 - [Getting started](docs/getting-started.md) — maps, destinations, and view bindings.
 - [Routing](docs/routing.md) — lookup, presentation styles, context, and guarded routes.
 - [Actions](docs/actions.md) — route-aware work and interception.

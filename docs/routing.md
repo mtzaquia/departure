@@ -198,11 +198,13 @@ The modifier reads the destination's live presentation state. Both `context.envi
 
 ## Find the nearest eligible declaration
 
-A global request uses the root catalog and presents above the foreground flow. Other scoped requests search their branch and enclosing scopes. The same type may occur in several scopes; the nearest eligible owner wins. Duplicate route types at one scope report a diagnostic and disable that key, just like duplicate hooks. A conflict stops lookup; it cannot fall back to an ancestor or sibling declaration. Duplicate branch values disable that branch. Distinct declarations remain available.
+A global request uses the root catalog and presents above the foreground flow. For local requests, Departure searches the caller and its enclosing scopes, nearest first. A branch container and overlays on its path can address the selected branch's current destination, then the selected branch root, before the container itself. A caller in another branch can discover only the branch's root declarations.
 
-When no local match exists, discovery can select another mapped branch before that branch's view is built. It does not search arbitrary destination scopes in sibling stacks. `router.branch(...)` chooses a branch explicitly and never falls back to siblings. Knowing a nested definition does not make it available before its parent destination exists.
+If that search finds nothing, Departure checks branch roots at each enclosing container, nearest first. A selected match wins. One other matching branch opens automatically, even before its view mounts. If multiple branches tie, Departure reports the ambiguity and leaves navigation unchanged. Use `router.branch(...)` to choose one explicitly. An explicit target never falls back to siblings.
 
-Modal lanes are shared across branches. Presenting a branch-root modal replaces a modal in that lane while retaining pushed content. A modal's own child declarations can create another modal lane. See [Branches](branches.md).
+Duplicate route types at one scope disable that key and stop lookup. Duplicate branch values disable that branch. Other declarations remain available.
+
+Branches share one sheet or cover at each modal level. Presenting a modal from a branch root replaces the current modal at that level and keeps pushed content. Presenting from inside a sheet or cover can add another level. See [Branches](branches.md).
 
 ## Resolve guarded routes and stop at equality
 
@@ -223,7 +225,9 @@ Keep `resolveRoute()` short and make the routing decision from available state. 
 
 An accepted presentation can wait for native teardown or its parent host while a newer request resolves. The newer request supersedes it only after resolution and validation against the live navigation tree. A dropped or otherwise rejected request leaves the accepted insertion pending. If the accepted presentation is ready while the newer request is still resolving, it inserts first. `await router.present(...)` completes after insertion, reuse, or rejection, without waiting for SwiftUI to display the destination.
 
-Make a route `Equatable` when its value identifies a destination. An equal current route stops; an eligible equal ancestor is retained and its descendants unwind. Replacement equality is limited to the selected slot, so an equal push elsewhere does not become that replacement.
+Make a route `Equatable` when its value identifies a destination. Departure chooses the declaration first, then compares values. An equal visit at that declaration keeps its identity. If another screen is above it on the path, Departure unwinds back to it. Routes without `Equatable` create a new visit on each accepted presentation.
+
+For example, the root might push `Profile(userID: 42)` while an editor presents the same value in a sheet. A request from the root uses the push declaration, even while the sheet is visible. The same rule applies to `Replace`. An equal push elsewhere cannot satisfy a replacement.
 
 Removal performed to present a route does not invoke unwind handlers. This includes ancestor crawlback, equality reuse, and replacement. The retained equal destination keeps its existing route value and view instance.
 

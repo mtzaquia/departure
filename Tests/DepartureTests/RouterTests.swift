@@ -1050,7 +1050,7 @@ struct RouterTests {
             presentingScope: homeScope,
             declaringScope: landingScope,
             declaration: pushDeclaration,
-            lookupStrategy: .currentPath
+            lookupStrategy: .currentPath, action: .reuse(detailScope)
         )
         let requestTask = Task {
             await router.reuseEquivalentRoute(HomeDetailRoute(), at: detailScope,

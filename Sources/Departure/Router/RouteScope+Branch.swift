@@ -44,9 +44,17 @@ extension RouteScope {
         definitions.branchContainer?.declaration?.concurrent == true
     }
 
-    var activeLocalScope: RouteScope {
+    var activeLocalScope: RouteScope { endpoint(includingGlobals: true) }
+
+    // Global children are addressed through the global's own router.
+    var branchEndpoint: RouteScope { endpoint(includingGlobals: false) }
+
+    private func endpoint(includingGlobals: Bool) -> RouteScope {
         var scope = self
-        while let next = scope.continuation ?? scope.selectedBranchScope { scope = next }
+        while let next = scope.continuation ?? scope.selectedBranchScope {
+            if !includingGlobals && next.presentationDeclaration?.isGlobal == true { break }
+            scope = next
+        }
         return scope
     }
 

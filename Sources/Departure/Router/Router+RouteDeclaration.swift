@@ -67,7 +67,8 @@ extension RouterEngine {
             return nil
         }
         guard let match = binding.declaration else {
-            log.departureWarning("Route `\(routeType)` was ignored because its declarations conflict.")
+            log.departureWarning("Route `\(routeType)` was ignored because its declarations conflict. "
+                + "For competing branches, use router.branch(_:) to choose one.")
             return nil
         }
         guard match.declaration.destination != nil else {
@@ -75,9 +76,7 @@ extension RouterEngine {
             return nil
         }
 
-        let isCurrent = source.route?._isEqual(to: resolvedRoute) == true
-            && source.attachedPresentationDeclaration(presentedBy: match.presentingScope,
-                matching: match.declaration.presentationKind, hostedBy: match.presentationHostID) != nil
+        let isCurrent = match.action.keepsSource
         let branchOwner = isCurrent ? source : (match.branchID == nil ? match.presentingScope : match.declaringScope)
         let activations = match.declaration.isGlobal ? [] : branchOwner.enclosingBranches
         guard activations.allSatisfy({ canActivateBranch($0.branch, in: $0.owner) }) else { return nil }
@@ -158,10 +157,22 @@ extension RouterEngine {
             case rootDeclarations
         }
 
+        enum Action {
+            case keep
+            case reuse(RouteScope)
+            case insert
+
+            var keepsSource: Bool {
+                if case .keep = self { return true }
+                return false
+            }
+        }
+
         let presentingScope: RouteScope
         let declaringScope: RouteScope
         let declaration: AnyRouteDeclaration
         let lookupStrategy: LookupStrategy
+        let action: Action
 
         var branchID: AnyHashable? {
             presentingScope.ancestry.first { $0.branchID != nil && $0.parent === declaringScope }?.branchID

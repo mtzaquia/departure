@@ -1,6 +1,6 @@
 # Departure design specifications
 
-These specifications record the map rewrite and its subsequent changes. The usage guides in `docs/` and the sample describe the current API. Specification 11 supersedes the earlier priority-space and detached-host contracts; specifications 1–10 retain their historical context. Specification 4 records the simplification inventory and validation evidence, including the implemented X/Y/Z entities and canonical host lifecycle. [The domain glossary](../../CONTEXT.md) defines the navigation terms.
+These specifications record the map rewrite and its subsequent changes. The usage guides in `docs/` and the sample describe the current API. Specification 11 supersedes the earlier priority-space and detached-host contracts; specifications 1–10 retain their historical context. Specification 4 records the earlier coordinate model and host lifecycle. [The navigation model](../../CONTEXT.md) explains how scopes, paths and branches work today.
 
 [Specification 5](005-independent-priority-spaces.md) records independent space roots and explicit owner coordination. The implementation and combined native validation are complete; its validation section records the final checks.
 
@@ -23,7 +23,7 @@ Keep each specification focused on one major part of the design. Record agreed c
 5. [Independent priority spaces](005-independent-priority-spaces.md) — actual space roots, local root reset, navigation originating only from the top space, and explicit owner-level dismissal.
 6. [Navigation operations](006-navigation-operations.md) — one owner for each transition's plan, outgoing projections, native waits, and pending presentation, with global request sequencing.
 7. [Behavioral audit](007-behavioral-audit.md) — a historical review of discovery, equality, command authority, branches, priorities, unwinds, resolution, buffering, hooks, actions, configuration errors, and native hosting.
-8. [Branch discovery and reveal](008-branch-discovery-and-reveal.md) — investigation of automatic tab selection, ambiguous branch matches, nested branch roots, and a proposed bounded matching rule.
+8. [Branch discovery and reveal](008-branch-discovery-and-reveal.md) — automatic tab selection, access to selected flows, explicit branch addresses, and ambiguity handling.
 
 ## Current global-route contract
 

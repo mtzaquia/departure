@@ -86,6 +86,10 @@ public struct Router: Equatable {
     /// first; this does not wait for SwiftUI to display the destination.
     /// Rejected routes do not activate the targeted branch.
     ///
+    /// An equal value can reuse a visit owned by the matched declaration.
+    /// A sibling branch exposes its root declarations. Use ``branch(_:)`` to
+    /// address its current flow or choose between ambiguous branch roots.
+    ///
     /// A routing owner resolves one request at a time, including reroute chains
     /// and global routes. While a resolver is suspended, only the latest waiting
     /// attempt is retained. Resolution runs in the original caller's task.
@@ -231,10 +235,11 @@ extension RouteRequestOrigin {
             guard let child = container.branchScopes[branch] else {
                 return .missingBranch(.branchTargetMissing(branch: branch, container: container))
             }
-            if index == branches.count - 1 { return .resolved(child.activeLocalScope) }
+            if index == branches.count - 1 { return .resolved(child.branchEndpoint) }
             // Stay at the next container instead of following its selected branch
             // into a destination that no longer owns the nested branch map.
-            container = child.path.scopes.reversed().first { $0.activeBranch != nil } ?? child
+            container = child.path.scopes.prefix { $0.presentationDeclaration?.isGlobal != true }
+                .last { $0.activeBranch != nil } ?? child
         }
         return .inactive
     }

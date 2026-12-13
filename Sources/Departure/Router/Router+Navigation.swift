@@ -57,8 +57,10 @@ extension RouterEngine {
         // Preparation may remove the requesting child. Its captured presentation anchor
         // must remain in the live navigation tree for the accepted navigation to continue.
         guard match.presentingScope.belongs(to: tree), !Task.isCancelled else { return nil }
-        if let equivalent = equivalentRouteMatch(to: route, after: match) {
-            guard await activateBranch(for: match, request: request) else { return nil }
+        if case let .reuse(equivalent) = match.action {
+            guard await activateBranch(for: match, request: request),
+                  equivalent.belongs(to: tree), equivalent.presentationOrigin === match.presentingScope,
+                  tree.declarationIsCurrent(match) else { return nil }
             return await reuseEquivalentRoute(route, at: equivalent,
                 plan: tree.presentationUnwindPlan(after: match, retaining: equivalent))
         }
@@ -158,51 +160,6 @@ extension RouterEngine {
             await performPlannedUnwind(operation)
         }
         return destination.belongs(to: tree) && !Task.isCancelled ? destination : nil
-    }
-
-    func equivalentRouteMatch(
-        to route: any Route,
-        after match: ResolvedRouteTarget
-    ) -> RouteScope? {
-        // Replacement equality belongs to the selected slot, not an equal route
-        // that happens to be pushed farther down the same path.
-        if match.declaration.presentationKind == .replace {
-            guard let presentation = routePresentation(from: match.presentingScope, matching: .replace,
-                    hostedBy: match.presentationHostID),
-                  presentation.scope.route?._isEqual(to: route) == true,
-                  match.presentationPath.contains(presentation.scope)
-            else { return nil }
-            return presentation.scope
-        }
-        return equivalentRouteMatch(
-            to: route,
-            in: match.presentationPath,
-            startingAt: match.presentingScope
-        )
-    }
-
-    func equivalentRouteMatch(
-        to route: any Route,
-        in routePath: RoutePath,
-        startingAt anchor: RouteScope? = nil
-    ) -> RouteScope? {
-        for scope in routePath.scopes.reversed() {
-            if scope.route?._isEqual(to: route) == true {
-                return scope
-            }
-
-            if anchor === scope {
-                return nil
-            }
-        }
-
-        guard (anchor == nil || anchor === routePath.owner),
-              routePath.owner?.route?._isEqual(to: route) == true
-        else {
-            return nil
-        }
-
-        return routePath.owner
     }
 
     func waitsForBranchActivation(for match: ResolvedRouteTarget) -> Bool {
