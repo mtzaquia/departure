@@ -61,7 +61,15 @@ Suppose Wallet has pushed a transaction that declares an Edit screen. Home canno
 
 If a branch-switching presentation would displace a global, Departure selects the new branch and waits for the global to leave before presenting the requested route. The pending request can still be cancelled or superseded.
 
-When a presentation selects an exclusive branch, `await present(...)` can wait for the branch content and its presenting host to mount. Departure warns after two seconds and continues waiting while the target remains valid. The wait ends if the caller cancels its task, an accepted presentation supersedes it, the target leaves the live tree, or the selection moves away from its branch.
+Selecting Wallet and showing its content are separate steps. SwiftUI can update the selected tab while Wallet is still outside the window. A single `await router.branch(AppTab.wallet).present(TransactionRoute())` handles both steps.
+
+| While the presentation is pending | What Departure does |
+| --- | --- |
+| Wallet and the screen presenting the transaction are ready | Inserts the transaction once. |
+| SwiftUI is still switching tabs or attaching the presenting screen | Waits. A host refresh during the previous screen’s dismissal cannot cancel the switch. |
+| You switch away, cancel the task, or issue a newer accepted presentation | Drops the pending request. A late view callback cannot reopen it. |
+
+After two seconds waiting for a host, Departure warns and keeps waiting while the target remains valid. If the presenter disappears from the route tree, its declaration changes or its hosts conflict, Departure discards the pending insertion. It checks the target before removing any more history.
 
 A branch router belongs to its enclosing container, so it survives dismissal of the requesting destination. Removing that container makes it inactive. Chained `branch(...)` calls address mapped nested containers. An explicit target does not search sibling branches.
 

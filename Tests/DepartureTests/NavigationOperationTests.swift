@@ -63,9 +63,29 @@ struct NavigationOperationTests {
         #expect(completed)
         #expect(presentedScope === (insert ? branch.path.last : nil))
         #expect(branch.path.count == (insert ? 1 : 0))
-        engine.resumePendingRoute(for: "host", in: engine.root)
+        engine.resumePendingPresentation(operation)
         #expect(branch.path.count == (insert ? 1 : 0))
         #expect(engine.pendingRoute == nil)
+    }
+
+    @Test func lateRefreshCannotResumeANewerRequestForTheSameBranch() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches { Branch("tab") { testPush(destination(SettingsRoute.self)) } }
+        })
+        let branch = try #require(engine.root.branchScopes["tab"])
+        let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
+        let first = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
+        let next = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
+        engine.replacePendingPresentation(first)
+        engine.replacePendingPresentation(next)
+        engine.resumePendingPresentation(first)
+        #expect(branch.path.isEmpty)
+        #expect(engine.pendingPresentation === next)
+        #expect(await first.waitForPresentation() == nil)
+
+        engine.resumePendingPresentation(next)
+        #expect(await next.waitForPresentation() === branch.path.last)
+        #expect(branch.path.count == 1)
     }
 
     @Test func cancelledReplacementCompletesTeardownWithoutPresentingItsContinuation() async throws {

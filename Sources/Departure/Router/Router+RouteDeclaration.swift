@@ -52,7 +52,7 @@ extension RouterEngine {
         let activations = match.declaration.isGlobal ? [] : branchOwner.enclosingBranches
         guard activations.allSatisfy({ canActivateBranch($0.branch, in: $0.owner) }) else { return nil }
         if !isCurrent {
-            guard !match.presentingScope.hasConflictingPresentationHosts, tree.declarationIsCurrent(match) else { return nil }
+            guard tree.isValidPresentationTarget(match) else { return nil }
             if let branch = match.branchID, !canActivateBranch(branch, in: match.declaringScope) { return nil }
         }
 
@@ -60,7 +60,7 @@ extension RouterEngine {
         // different branch. A replacement claims the turn before its first mutation.
         guard !Task.isCancelled else { return nil }
         let switchesBranch = activations.contains { !$0.owner.participates(inBranch: $0.branch) }
-            || waitsForBranchActivation(for: match)
+            || match.requiresBranchSwitch
         if !isCurrent || activations.contains(where: { $0.owner.activeBranch != $0.branch }) {
             acceptPresentationRequest(request)
         }
@@ -124,8 +124,13 @@ extension RouterEngine {
         let lookupStrategy: LookupStrategy
         let action: Action
 
-        var branchID: AnyHashable? {
-            presentingScope.ancestry.first { $0.branchID != nil && $0.parent === declaringScope }?.branchID
+        var branchScope: RouteScope? {
+            presentingScope.ancestry.first { $0.parent === declaringScope }
+        }
+        var branchID: AnyHashable? { branchScope?.branchID }
+        var requiresBranchSwitch: Bool {
+            guard let branchID else { return false }
+            return !declaringScope.participates(inBranch: branchID)
         }
         var presentationPath: RoutePath { presentingScope.path }
         var declaringPath: RoutePath { declaringScope.path }

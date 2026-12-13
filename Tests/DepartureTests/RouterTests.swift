@@ -265,18 +265,11 @@ struct RouterTests {
 
         await router.requestRoute(HomeDetailRoute())
 
-        // Completion includes the staged insertion. A later native host refresh
-        // cannot insert the destination again.
-        await Task.yield()
-        await Task.yield()
-
         #expect(selectedTab() == .home)
-        #expect(router.tree.rootPath.isEmpty)
-        #expect(router.pendingRoute == nil)
-
         let homeScope = router.root.branchScopes[AppTab.home]!
-        router.resumePendingRoute(for: AppTab.home, in: router.root)
-
+        // A late host refresh cannot insert the destination a second time.
+        router.routeScopeDidInstallInView(homeScope)
+        await Task.yield()
         #expect(router.tree.rootPath.isEmpty)
         #expect(homeScope.path.count == 1)
         #expect(homeScope.path.last?.route is HomeDetailRoute)
@@ -415,12 +408,10 @@ struct RouterTests {
         await router.requestRoute(HomeDetailRoute())
 
         #expect(selectedTab() == .home)
-        #expect(router.tree.rootPath.isEmpty)
-        #expect(router.pendingRoute == nil)
-
         let homeScope = router.root.branchScopes[AppTab.home]!
-        router.resumePendingRoute(for: AppTab.home, in: router.root)
-
+        // A late host refresh cannot insert the destination a second time.
+        router.routeScopeDidInstallInView(homeScope)
+        await Task.yield()
         #expect(router.tree.rootPath.isEmpty)
         #expect(homeScope.path.count == 1)
         #expect(homeScope.path.last?.route is HomeDetailRoute)
@@ -515,11 +506,6 @@ struct RouterTests {
         await router.requestRoute(MessageRoute())
 
         #expect(selectedTab() == .home)
-        #expect(router.tree.rootPath.count == 1)
-        #expect(router.pendingRoute == nil)
-
-        router.resumePendingRoute(for: AppTab.home, in: landingScope)
-
         #expect(router.tree.rootPath.count == 1)
         #expect(homeScope.path.count == 1)
         #expect(homeScope.path.last?.route is MessageRoute)
@@ -919,11 +905,9 @@ struct RouterTests {
         router.tree.rootPath.replaceTestPath([modalScope])
 
         let match = try #require(router.tree.resolvePresentation(of: TransactionRoute())?.declaration)
-        router.appendOrPendRoute(
-            RouterEngine.NavigationOperation(awaitingHost: .init(route: TransactionRoute(), match: match)),
-            waitsForBranchActivation: true
-        )
-        router.resumePendingRoute(for: AppTab.wallet, in: router.root)
+        let operation = RouterEngine.NavigationOperation(awaitingHost: .init(route: TransactionRoute(), match: match))
+        router.replacePendingPresentation(operation)
+        router.resumePendingPresentation(operation)
 
         #expect(router.tree.rootPath.isEmpty)
         #expect(walletScope.path.count == 2)
@@ -1596,11 +1580,6 @@ struct RouterTests {
 
         #expect(selectedTab() == .wallet)
         #expect(router.tree.rootPath.isEmpty)
-        #expect(router.pendingRoute == nil)
-
-        router.resumePendingRoute(for: AppTab.wallet, in: router.root)
-
-        #expect(router.tree.rootPath.isEmpty)
         #expect(walletScope.path.count == 1)
         #expect(walletScope.path.last?.route is TransactionRoute)
         #expect(router.pendingRoute == nil)
@@ -1852,7 +1831,6 @@ struct RouterTests {
         #expect(walletScope.path.last?.route is SettingsRoute)
 
         await router.requestRoute(HomeDetailRoute())
-        router.resumePendingRoute(for: AppTab.home, in: router.root)
         #expect(selectedTab() == .home)
         #expect(homeScope.path.last?.route is HomeDetailRoute)
 
@@ -2610,7 +2588,6 @@ struct RouterTests {
         let didUnwind = await Router(engine: router).unwind(from: SettingsRoute.self)
         if didUnwind {
             await router.requestRoute(MessageRoute())
-            router.resumePendingRoute(for: AppTab.home, in: landingScope)
         }
 
         #expect(didUnwind)

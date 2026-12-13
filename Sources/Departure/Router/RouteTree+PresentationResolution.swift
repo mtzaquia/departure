@@ -101,7 +101,11 @@ extension RouteTree {
         }
     }
 
-    func declarationIsCurrent(_ match: Target) -> Bool {
+    /// Recheck the resolved presenter after a suspension. Crawlback may have
+    /// already removed the caller that initiated this presentation.
+    func isValidPresentationTarget(_ match: Target) -> Bool {
+        guard match.presentingScope.belongs(to: self),
+              !match.presentingScope.hasConflictingPresentationHosts else { return false }
         let definitions = match.declaration.isGlobal ? root.definitions.globals : match.presentingScope.definitions
         return definitions?.routeBinding(for: match.declaration.routeType)?.declaration == match.declaration
     }

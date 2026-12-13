@@ -25,17 +25,12 @@ import Foundation
 extension RouterEngine {
     func appendRoute(_ route: any Route, after match: ResolvedRouteTarget,
                      request: PresentationRequest) async -> RouteScope? {
-        guard match.presentingScope.belongs(to: tree), !match.presentingScope.hasConflictingPresentationHosts,
-              !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, tree.isValidPresentationTarget(match) else { return nil }
         guard await prepareReplacement(after: match, request: request) else { return nil }
 
-        // Preparation may remove the requesting child. Its captured presentation anchor
-        // must remain in the live navigation tree for the accepted navigation to continue.
-        guard match.presentingScope.belongs(to: tree), !Task.isCancelled else { return nil }
         if case let .reuse(equivalent) = match.action {
             guard await activateBranch(for: match, request: request),
-                  equivalent.belongs(to: tree), equivalent.presentationOrigin === match.presentingScope,
-                  tree.declarationIsCurrent(match) else { return nil }
+                  equivalent.belongs(to: tree), equivalent.presentationOrigin === match.presentingScope else { return nil }
             return await reuseEquivalentRoute(route, at: equivalent,
                 plan: tree.presentationUnwindPlan(after: match, retaining: equivalent))
         }
@@ -58,7 +53,7 @@ extension RouterEngine {
         let plan = RouteTree.UnwindPlan(retaining: [replacing], reason: .presentation)
         let operation = beginNavigationOperation(plan: plan)
         await removeForPresentation(operation, request: request)
-        return await canResumePresentation(request)
+        return await canResumePresentation(request) && tree.isValidPresentationTarget(match)
     }
 
     /// The matched presenter owns the continuation even when the caller
@@ -114,14 +109,22 @@ extension RouterEngine {
     }
 
     private func appendPreparedRoute(_ operation: NavigationOperation, request: PresentationRequest) async {
-        guard let presentation = operation.presentation,
-              presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
+        guard let presentation = operation.presentation else { return }
         let match = presentation.match
-        let waitsForBranchActivation = waitsForBranchActivation(for: match)
-        guard await activateBranch(for: match, request: request),
-              !waitsForBranchActivation || canContinueBranchPresentation(from: match.presentingScope)
-        else { operation.discardPresentation(); return }
-        appendOrPendRoute(operation, waitsForBranchActivation: waitsForBranchActivation)
+        guard tree.isValidPresentationTarget(match) else { operation.discardPresentation(); return }
+        let switchesBranch = match.requiresBranchSwitch
+        guard await activateBranch(for: match, request: request) else {
+            operation.discardPresentation()
+            return
+        }
+        if switchesBranch, let branch = match.branchID {
+            // Let SwiftUI observe the new selection even if the tab stayed mounted.
+            log.departureDebug(.routePendingWaitingForActivatedBranchHost(route: presentation.route, branch: branch))
+            replacePendingPresentation(operation)
+            schedulePendingRouteResume(operation)
+        } else {
+            append(presentation, for: operation)
+        }
     }
 
     func reuseEquivalentRoute(_ route: any Route, at destination: RouteScope, plan: RouteTree.UnwindPlan) async -> RouteScope? {
@@ -136,23 +139,10 @@ extension RouterEngine {
         return destination.belongs(to: tree) && !Task.isCancelled ? destination : nil
     }
 
-    func waitsForBranchActivation(for match: ResolvedRouteTarget) -> Bool {
-        guard let branchID = match.branchID else {
-            return false
-        }
-        let owner = match.declaringScope
-        if owner.isConcurrent, owner.branchScopes[branchID] != nil { return false }
-        return owner.activeBranch != branchID
-    }
-
     private func activateBranch(for match: ResolvedRouteTarget, request: PresentationRequest) async -> Bool {
-        guard let branchID = match.branchID else {
-            return true
-        }
-
-        let scope = match.declaringScope
-
-        return await activateBranch(branchID, in: scope, request: request)
+        guard let branchID = match.branchID else { return true }
+        return await activateBranch(branchID, in: match.declaringScope, request: request)
+            && tree.isValidPresentationTarget(match)
     }
 
     func activateBranch(_ branchID: AnyHashable, in scope: RouteScope, request: PresentationRequest? = nil) async -> Bool {
@@ -235,47 +225,34 @@ extension RouterEngine {
             && (scope.activeBranch == branchID || scope.branchSelection?.acceptsValue(branchID) != false)
     }
 
-    /// Moves insertion out of the selection or native host callback; host readiness gates resumption.
-    func schedulePendingRouteResume(_ operation: NavigationOperation) {
-        guard
-            let match = operation.presentation?.match,
-            let branch = match.branchID,
-            match.declaringScope.branchScopes[branch] != nil
-        else {
-            return
-        }
+    private enum BranchReadiness { case ready, wait, discard }
 
-        let declaringScope = match.declaringScope
-        Task { @MainActor [weak self, weak declaringScope] in
-            guard let self, isPendingPresentation(operation) else { return }
-            guard let declaringScope, declaringScope.activeBranch == branch,
-                  declaringScope.branchScopes[branch] != nil else {
-                cancelPendingPresentation(operation)
-                return
-            }
+    private func branchReadiness(for operation: NavigationOperation) -> BranchReadiness {
+        guard let match = operation.presentation?.match, let branch = match.branchScope,
+              tree.isValidPresentationTarget(match) else { return .discard }
 
-            resumePendingRoute(for: branch, in: declaringScope)
+        // A refresh can arrive while the old path is leaving, before selection
+        // has even been attempted. Only a completed switch can be invalidated.
+        if operation.awaitingHost == nil, match.declaringScope.activeBranch != branch.branchID { return .wait }
+        guard match.presentingScope.participatesInNavigation else { return .discard }
+
+        // Model-only routers have no native host to wait for. A mounted tab can
+        // retain its registration while its presenter is outside the window.
+        if match.declaringScope.hasEverInstalled,
+           !branch.isAvailableForPresentation || !match.presentingScope.isAvailableForPresentation {
+            return .wait
         }
+        return .ready
     }
 
-    func appendOrPendRoute(_ operation: NavigationOperation, waitsForBranchActivation: Bool = false) {
-        guard let presentation = operation.presentation else { return }
+    /// Leave SwiftUI's selection or lifecycle callback before changing its path.
+    private func schedulePendingRouteResume(_ operation: NavigationOperation) {
+        Task { @MainActor [weak self] in self?.resumePendingPresentation(operation) }
+    }
+
+    private func append(_ presentation: NavigationOperation.Presentation, for operation: NavigationOperation) {
         let route = presentation.route
         let match = presentation.match
-        guard !waitsForBranchActivation else {
-            if let branchID = match.branchID {
-                log.departureDebug(.routePendingWaitingForActivatedBranchHost(route: route, branch: branchID))
-            }
-            replacePendingPresentation(operation)
-            schedulePendingRouteResume(operation)
-            return
-        }
-
-        guard match.presentingScope.belongs(to: tree),
-              !match.presentingScope.hasConflictingPresentationHosts,
-              tree.declarationIsCurrent(match) else {
-            operation.discardPresentation(); return
-        }
         let appendedPath = match.presentationPath
         let scope = RouteScope(id: AnyHashable(route.id),
             route: route, definitions: match.declaration.childScope ?? .empty)
@@ -288,48 +265,32 @@ extension RouterEngine {
         operation.completePresentation(at: scope)
     }
 
-    func resumePendingRoute(for branch: AnyHashable, in declaringScope: RouteScope) {
-        guard let operation = pendingPresentation,
-              let presentation = operation.presentation,
-              presentation.match.branchID == branch,
-              presentation.match.declaringScope === declaringScope,
-              let branchScope = declaringScope.branchScopes[branch] else { return }
-        // A selected tab can retain its registration while its native views are disconnected.
-        // Keep the existing selection turn, then wait for the actual presenting host's arrival.
-        if needsBranchPresentationHost(branchScope, for: presentation.match) { return }
-
-        guard takePendingPresentation(operation) else { return }
-        guard presentation.match.presentingScope.belongs(to: tree) else { operation.discardPresentation(); return }
-        log.departureDebug(.pendingRouteResuming(route: presentation.route))
-        let plan = tree.presentationUnwindPlan(after: presentation.match)
-        applyUnwindPlan(plan)
-        appendOrPendRoute(operation)
+    func resumePendingPresentation(_ operation: NavigationOperation) {
+        guard isPendingPresentation(operation), let presentation = operation.presentation else { return }
+        switch branchReadiness(for: operation) {
+        case .wait: return
+        case .discard: cancelPendingPresentation(operation)
+        case .ready:
+            // Validate before cutting back to the presenter. A stale callback
+            // must leave the branch's existing history untouched.
+            takePendingPresentation(operation)
+            log.departureDebug(.pendingRouteResuming(route: presentation.route))
+            applyUnwindPlan(tree.presentationUnwindPlan(after: presentation.match))
+            append(presentation, for: operation)
+        }
     }
 
     func discardInvalidBranchPresentation() {
-        guard let operation = pendingPresentation,
-              let presentation = operation.awaitingHost,
-              !canContinueBranchPresentation(from: presentation.match.presentingScope) else { return }
+        guard let operation = pendingPresentation, operation.awaitingHost != nil,
+              branchReadiness(for: operation) == .discard else { return }
         cancelPendingPresentation(operation)
     }
 
     func branchHostWaitWarning(for operation: NavigationOperation) -> DepartureWarningEvent? {
-        guard isPendingPresentation(operation),
-              let presentation = operation.awaitingHost,
-              let branch = presentation.match.branchID,
-              let branchScope = presentation.match.declaringScope.branchScopes[branch],
-              needsBranchPresentationHost(branchScope, for: presentation.match) else { return nil }
+        guard isPendingPresentation(operation), let presentation = operation.awaitingHost,
+              let branch = presentation.match.branchID, branchReadiness(for: operation) == .wait else { return nil }
         return .branchPresentationWaitingForHost(routeType: type(of: presentation.route),
             branch: branch, container: presentation.match.declaringScope)
-    }
-
-    private func canContinueBranchPresentation(from scope: RouteScope) -> Bool {
-        scope.belongs(to: tree) && scope.participatesInNavigation
-    }
-
-    private func needsBranchPresentationHost(_ branch: RouteScope, for match: ResolvedRouteTarget) -> Bool {
-        match.declaringScope.hasEverInstalled
-            && (!branch.isAvailableForPresentation || !match.presentingScope.isAvailableForPresentation)
     }
 
     func applyUnwindPlan(_ plan: RouteTree.UnwindPlan, hostingGlobalAt nativeHost: RouteScope? = nil) {
@@ -387,10 +348,7 @@ extension RouterEngine {
             ios17NavigationStackPushWorkaround?.routeScopeDidInstall(scope)
         }
         if let operation = pendingPresentation, let match = operation.presentation?.match,
-           let branch = match.branchID,
-           scope === match.presentingScope || scope === match.declaringScope.branchScopes[branch] {
-            // Native arrival can be delivered inline by didMoveToWindow/updateUIView.
-            // Inserting here can leave SwiftUI's presentation binding at its pre-arrival value.
+           let branch = match.branchScope, scope === match.presentingScope || scope === branch {
             schedulePendingRouteResume(operation)
         }
     }

@@ -39,8 +39,8 @@ struct ReplaceTests {
         #expect(fixture.engine.pendingRoute == nil)
         #expect(fixture.wallet.path.first?.route as? SelectedRoute == SelectedRoute(number: 1))
         #expect(fixture.engine.tree.rootPath.isEmpty)
-        fixture.mountWallet()
-        fixture.engine.resumePendingRoute(for: "wallet", in: fixture.engine.root)
+        fixture.engine.routeScopeDidInstallInView(fixture.wallet)
+        await Task.yield()
         #expect(fixture.wallet.path.count == 1)
         #expect(fixture.wallet.path.first?.route as? SelectedRoute == SelectedRoute(number: 1))
         #expect(fixture.engine.pendingRoute == nil)
@@ -358,7 +358,6 @@ private struct ReplaceFixture {
     }
 
     func local(_ scope: RouteScope) -> Router { Router(engine: engine, scope: scope) }
-    func mountWallet() { engine.resumePendingRoute(for: "wallet", in: engine.root) }
     func installChildren(on selected: RouteScope) {
         selected.defineTestMap(id: nil, selection: nil, definitions: [
             RouteScopeDeclaration(routes: testDeclaration(testDestination(ChildRoute.self), presentation: .init(style: .push))._routeDeclarations

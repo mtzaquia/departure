@@ -5,6 +5,68 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct RouteRequestCompletionTests {
+    @Test func refreshingAnInactiveTabDuringTeardownCannotCancelItsActivation() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("first") {}
+                Branch("second") {
+                    testPush(destination(HomeDetailRoute.self))
+                    testPush(destination(SettingsRoute.self))
+                }
+            }
+        })
+        let branch = try #require(engine.root.branchScopes["second"])
+        await engine.present(HomeDetailRoute())
+        let outgoing = try #require(branch.path.last)
+        #expect(await engine.activateBranch("first", in: engine.root))
+        engine.routeScopeDidInstallInView(engine.root)
+        engine.routeScopeDidInstallInView(outgoing)
+        let origin = RouteRequestOrigin(scope: engine.root)
+        let request = Task { await engine.requestRouteWhenReady(SettingsRoute(), origin: origin) }
+        defer { request.cancel() }
+        for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingPresentation)
+        // SwiftUI can refresh the tab while its previous push is still popping.
+        engine.routeScopeDidInstallInView(branch)
+        engine.resumePendingPresentation(operation)
+        #expect(engine.pendingPresentation === operation)
+        #expect(branch.path.isEmpty)
+        #expect(engine.root.activeBranch == AnyHashable("first"))
+        engine.routeScopeDidLeaveView(outgoing)
+        let inserted = await request.value
+        #expect(inserted?.route is SettingsRoute)
+        #expect(inserted === branch.path.last)
+        #expect(engine.root.activeBranch == AnyHashable("second"))
+    }
+
+    @Test(arguments: [false, true])
+    func invalidPendingTargetPreservesExistingBranchHistory(conflictingHosts: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("tab") {
+                    testPush(destination(HomeDetailRoute.self))
+                    testPush(destination(SettingsRoute.self))
+                }
+            }
+        })
+        let branch = try #require(engine.root.branchScopes["tab"])
+        await engine.present(HomeDetailRoute())
+        let detail = try #require(branch.path.last)
+        let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
+        let operation = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
+        engine.replacePendingPresentation(operation)
+        if conflictingHosts {
+            branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
+            branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
+        } else {
+            branch.useDefinitions(.empty)
+        }
+        engine.resumePendingPresentation(operation)
+        #expect(engine.pendingPresentation == nil)
+        #expect(await operation.waitForPresentation() == nil)
+        #expect(branch.path.last === detail)
+    }
+
     @Test(arguments: [false, true])
     func nativeHostArrivalResumesAfterItsLifecycleCallback(detachBeforeResume: Bool) async throws {
         let engine = RouterEngine(routes: RootRouteMap {
@@ -79,7 +141,7 @@ struct RouteRequestCompletionTests {
         if switchAncestor { #expect(await engine.activateBranch("outer", in: engine.root)) }
         #expect(await engine.activateBranch("second", in: outer))
         engine.routeScopeDidInstallInView(branch)
-        engine.resumePendingRoute(for: "second", in: outer)
+        engine.resumePendingPresentation(operation)
         #expect(branch.path.isEmpty)
     }
 
@@ -125,9 +187,10 @@ struct RouteRequestCompletionTests {
         })
         let branch = try #require(engine.root.branchScopes["second"])
         let result = await engine.requestRouteWhenReady(SettingsRoute(), origin: RouteRequestOrigin(scope: engine.root))
-        // A resumed native host and the scheduled mounted-host refresh must not insert twice.
+        // Repeated native host callbacks must not insert twice.
         engine.routeScopeDidInstallInView(branch)
-        engine.resumePendingRoute(for: "second", in: engine.root)
+        engine.routeScopeDidInstallInView(branch)
+        await Task.yield()
         #expect(result === branch.path.last)
         #expect(branch.path.count == 1)
         #expect(engine.pendingRoute == nil)
