@@ -64,8 +64,8 @@ struct GlobalMapTests {
         await owner.root.present(Outside())
         #expect(engine.currentRouteScope.route is Outside)
         #expect(!lock.belongs(to: engine.tree))
-        #expect(engine.pendingRoute == nil)
-        #expect(engine.bufferedPresentationRequest == nil)
+        #expect(engine.pendingPresentation == nil)
+        #expect(engine.waitingRequest == nil)
         #expect(!engine.isNavigating)
     }
 

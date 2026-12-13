@@ -1,5 +1,7 @@
 # Navigation operations
 
+This document records the earlier design. See [Routing](../routing.md#present-a-sibling-by-crawling-back) for the current behavior. A waiting request needs a live caller. Once accepted, a push can remove the caller and continue from the matched presenter. The operation tracks removal and insertion separately and returns when both finish.
+
 Status: implemented on `zaquia/predefined-route-maps`; latest admission correction on 2026-10-13.
 
 ## Behavioral contract

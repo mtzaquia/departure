@@ -23,37 +23,8 @@
 import Foundation
 
 extension RouterEngine {
-    @discardableResult
-    func requestAdmittedRoute(_ route: some Route, origin: RouteRequestOrigin,
-                              request: PresentationRequest) async -> RouteScope? {
-        #if DEBUG
-        guard DepartureLogTrace.id != nil else {
-            return await DepartureLogTrace.$id.withValue(DepartureLogTrace.nextID(prefix: "r")) {
-                await requestAdmittedRoute(route, origin: origin, request: request)
-            }
-        }
-        #endif
-
-        log.departureDebug(.routeRequested(route: route))
-
-        let resolvedRoute = await resolveRouteChain(startingWith: route)
-        guard let resolvedRoute else { return nil }
-
-        if isNavigating {
-            if hasPresentationAwaitingInsertion {
-                guard await waitToCommitPresentation(request, origin: origin) else { return nil }
-            } else {
-                // A resolver can finish while an independently requested unwind
-                // is active. Its latest waiter still owns the next turn.
-                guard bufferedPresentationRequest == nil,
-                      await waitForNavigation(resolvedRoute, origin: origin) else { return nil }
-            }
-        }
-        return await presentResolvedRoute(resolvedRoute, origin: origin, request: request)
-    }
-
-    private func presentResolvedRoute(_ resolvedRoute: any Route, origin: RouteRequestOrigin,
-                                      request: PresentationRequest) async -> RouteScope? {
+    func presentResolvedRoute(_ resolvedRoute: any Route, request: PresentationRequest) async -> RouteScope? {
+        let origin = request.origin
         guard let source = navigationSource(origin), !Task.isCancelled else { return nil }
         let routeType = type(of: resolvedRoute)
         log.departureDebug(.routeLookupStarted(
@@ -121,30 +92,9 @@ extension RouterEngine {
             guard ready, await canResumePresentation(request),
                   match.presentingScope.belongs(to: tree), match.presentingScope.participatesInNavigation
             else { return nil }
-            return await presentResolvedRoute(resolvedRoute, origin: origin, request: request)
+            return await presentResolvedRoute(resolvedRoute, request: request)
         }
         return await appendRoute(resolvedRoute, after: match, request: request)
-    }
-
-    private func resolveRouteChain(startingWith route: any Route) async -> (any Route)? {
-        var candidate = route
-
-        while !Task.isCancelled {
-            let resolution: RouteResolution = await candidate.resolveRoute()
-            switch resolution {
-            case .allow:
-                return candidate
-
-            case .reroute(let rerouted):
-                log.departureDebug(.routeRerouted(from: candidate, to: rerouted))
-                candidate = rerouted
-
-            case .drop:
-                log.departureDebug(.routeDroppedResolution)
-                return nil
-            }
-        }
-        return nil
     }
 }
 

@@ -152,6 +152,8 @@ extension RouteTree {
         if let equivalent {
             retained.append(equivalent)
         } else if !match.declaration.presentationKind.isModal {
+            // Crawl back to the presenter. On A → B → C, a push of D declared
+            // by B keeps B and removes C, even when C issued the request.
             retained.append(match.presentingScope)
         } else if let previous = match.presentingScope.modal?.previousRouteScope {
             retained.append(previous)

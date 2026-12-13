@@ -17,8 +17,8 @@ struct RouteRequestCompletionTests {
         let branch = try #require(engine.root.branchScopes["second"])
         let origin = RouteRequestOrigin(scope: engine.root)
         let request = Task { await engine.requestRouteWhenReady(SettingsRoute(), origin: origin) }
-        for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingRoute?.operation)
+        for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingPresentation)
         #expect(engine.branchHostWaitWarning(for: operation)?.privateBranchValue == AnyHashable("second"))
 
         // didMoveToWindow/updateUIView are part of SwiftUI's current render pass.
@@ -27,14 +27,14 @@ struct RouteRequestCompletionTests {
         engine.hostDidAttach(branch, view: nil, id: hostID)
         engine.hostDidAttach(branch, view: nil, id: hostID)
         #expect(branch.path.isEmpty)
-        #expect(engine.pendingRoute?.operation === operation)
+        #expect(engine.pendingPresentation === operation)
         #expect(engine.branchHostWaitWarning(for: operation) == nil)
 
         if detachBeforeResume {
             engine.hostDidDetach(branch, id: hostID)
             for _ in 0..<20 { await Task.yield() }
             #expect(branch.path.isEmpty)
-            #expect(engine.pendingRoute?.operation === operation)
+            #expect(engine.pendingPresentation === operation)
             #expect(engine.branchHostWaitWarning(for: operation) != nil)
             engine.hostDidAttach(branch, view: nil, id: hostID)
         }
@@ -64,8 +64,8 @@ struct RouteRequestCompletionTests {
         let router = Router(engine: engine, scope: outer).branch("second")
         let request = Task { await router.present(SettingsRoute()) }
         defer { request.cancel() }
-        for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingRoute?.operation)
+        for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingPresentation)
         #expect(outer.activeBranch == AnyHashable("second"))
 
         let selected = switchAncestor
@@ -100,8 +100,8 @@ struct RouteRequestCompletionTests {
         let router = Router(engine: engine, scope: container)
         let request = Task { await router.branch("second").present(SettingsRoute()) }
         defer { request.cancel() }
-        for _ in 0..<1000 where engine.pendingRoute?.operation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingRoute?.operation)
+        for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
+        let operation = try #require(engine.pendingPresentation)
 
         let unwind = Task { await router.unwind(.current) }
         for _ in 0..<1000 where container.belongs(to: engine.tree) { await Task.yield() }
@@ -259,7 +259,7 @@ struct RouteRequestCompletionTests {
         let first = Task { await owner.engine.requestRouteWhenReady(LoginRoute(), origin: origin) }
         for _ in 0..<1000 where owner.engine.pendingRoute == nil { await Task.yield() }
         let latest = Task { await owner.engine.requestRouteWhenReady(HomeDetailRoute(), origin: origin) }
-        for _ in 0..<1000 where !(owner.engine.pendingRoute?.route is HomeDetailRoute) { await Task.yield() }
+        for _ in 0..<1000 where !(owner.engine.pendingRoute is HomeDetailRoute) { await Task.yield() }
         #expect(await first.value == nil)
         owner.engine.routeScopeDidLeaveView(outgoing)
         #expect(await unwind.value)

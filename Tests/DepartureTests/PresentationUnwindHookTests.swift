@@ -5,6 +5,72 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PresentationUnwindHookTests {
     enum Style: CaseIterable, Sendable { case push, replace, sheet, cover }
 
+    private struct A: Route {}
+    private struct B: Route {}
+    private struct C: Route {}
+    private struct D: Route {}
+    private struct Missing: Route {}
+
+    @Test(arguments: Style.allCases, [false, true])
+    func presentingDFromCAutomaticallyCrawlsBackToB(style: Style, cancel: Bool) async throws {
+        let owner = RootRouter()
+        _ = WithRouter(routes: RootRouteMap {
+            Push(A.self) {
+                Push(B.self) {
+                    switch style {
+                    case .push: Push(C.self)
+                    case .replace: Replace(C.self)
+                    case .sheet: Sheet(C.self)
+                    case .cover: Cover(C.self)
+                    }
+                    Push(D.self)
+                }
+            }
+        } destinations: {
+            destination(A.self)
+            destination(B.self)
+            destination(C.self)
+            destination(D.self)
+        }, router: owner) { EmptyView() }
+        let engine = owner.engine
+        let events = Events()
+        await owner.current.present(A())
+        let a = engine.currentRouteScope
+        await owner.current.present(B())
+        let b = engine.currentRouteScope
+        b.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(C.self) { events.values.append("C") }.declaration
+        ])
+        await owner.current.present(C())
+        let c = engine.currentRouteScope
+        try #require(c.route is C)
+        let fromC = owner.current
+        await fromC.present(Missing())
+        #expect(engine.currentRouteScope === c)
+
+        engine.routeScopeDidInstallInView(c)
+        let presentation = Task { await fromC.present(D()) }
+        await waitUntil { !c.belongs(to: engine.tree) }
+        #expect(engine.currentRouteScope === b)
+        #expect(engine.isNavigating)
+        if cancel { presentation.cancel() }
+        engine.routeScopeDidLeaveView(c)
+        await presentation.value
+
+        #expect(engine.root.continuation === a)
+        #expect(a.continuation === b)
+        #expect(events.values.isEmpty)
+        #expect(!engine.isNavigating)
+        if cancel {
+            #expect(b.continuation == nil)
+        } else {
+            let d = try #require(b.continuation)
+            #expect(d.route is D)
+            #expect(d.presentationOrigin === b)
+            #expect(engine.currentRouteScope === d)
+        }
+    }
+
     @Test(arguments: Style.allCases)
     func equalityReuseSkipsHandlersAndStillWaitsForOutgoingTeardown(style: Style) async throws {
         let owner = localFixture(style)

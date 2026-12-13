@@ -33,7 +33,7 @@ struct NavigationReadinessTests {
         let original = Task { await engine.requestRouteWhenReady(SettingsRoute()) }
         for _ in 0..<1000 where engine.pendingRoute == nil { await Task.yield() }
         engine.finishNavigationOperation(operation)
-        #expect(engine.pendingRoute?.request != nil)
+        #expect(engine.waitingRequest != nil)
         let latest = await engine.requestRouteWhenReady(LoginRoute())
         #expect(await original.value == nil)
         #expect(latest === engine.tree.rootPath.last)
@@ -51,18 +51,35 @@ struct NavigationReadinessTests {
             return scope
         }
         for _ in 0..<1000 where engine.pendingRoute == nil { await Task.yield() }
-        let request = engine.pendingRoute?.request
+        let request = engine.waitingRequest
         engine.finishNavigationOperation(first)
         let next = engine.beginNavigationOperation()
         for _ in 0..<1000 where request?.continuation == nil { await Task.yield() }
         #expect(request?.continuation != nil)
-        #expect(engine.pendingRoute?.request === request)
+        #expect(engine.waitingRequest === request)
         #expect(!finished)
         #expect(engine.tree.rootPath.isEmpty)
         engine.finishNavigationOperation(next)
         #expect(await presentation.value === engine.tree.rootPath.last)
         #expect(engine.tree.rootPath.last?.route is SettingsRoute)
         #expect(engine.pendingRoute == nil)
+    }
+
+    @Test func removedCallerDoesNotWaitForAnotherUnwindBeforeReturning() async throws {
+        let engine = queuedRequestFixture()
+        await engine.present(LoginRoute())
+        let first = engine.beginNavigationOperation(plan: engine.tree.rootUnwindPlan())
+        let presentation = Task { await engine.requestRouteWhenReady(SettingsRoute()) }
+        for _ in 0..<1000 where engine.waitingRequest == nil { await Task.yield() }
+        let request = try #require(engine.waitingRequest)
+        engine.commitNavigationOperation(first)
+        engine.finishNavigationOperation(first)
+        let next = engine.beginNavigationOperation()
+        for _ in 0..<1000 where engine.waitingRequest != nil && request.continuation == nil { await Task.yield() }
+        #expect(engine.waitingRequest == nil)
+        engine.finishNavigationOperation(next)
+        #expect(await presentation.value == nil)
+        #expect(engine.tree.rootPath.isEmpty)
     }
 
     @Test func cancellingAnAwakenedRequestPreventsItsPresentation() async {

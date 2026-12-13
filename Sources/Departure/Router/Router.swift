@@ -81,6 +81,10 @@ public struct Router: Equatable {
 
     /// Resolves and presents a route from this router's scope, within the navigation tree.
     ///
+    /// Departure searches enclosing scopes automatically. If B declares pushes
+    /// for C and D, calling `await router.present(D())` from C takes A → B → C
+    /// to A → B → D. The same B stays in place. No explicit unwind is needed.
+    ///
     /// Returns after the destination is inserted or reused in routing state, or the
     /// request is dropped, superseded or cancelled. Any required parent-host staging completes
     /// first; this does not wait for SwiftUI to display the destination.

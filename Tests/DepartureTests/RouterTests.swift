@@ -857,7 +857,7 @@ struct RouterTests {
         #expect(router.tree.rootPath.isEmpty)
         #expect(walletScope.path.count == 1)
         #expect(walletScope.path.last === walletRouteScope)
-        #expect(router.pendingRoute?.route is SettingsRoute)
+        #expect(router.pendingRoute is SettingsRoute)
 
         router.routeScopeDidLeaveView(modalScope)
         _ = await requestTask.value

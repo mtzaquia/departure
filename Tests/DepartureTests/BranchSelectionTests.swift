@@ -270,8 +270,8 @@ import Testing
         #expect(engine.isNavigating)
 
         let successor = Task { await router.branch("second").present(TransactionRoute()) }
-        for _ in 0..<1000 where engine.pendingRoute?.request == nil { await Task.yield() }
-        #expect(engine.pendingRoute?.request?.route is TransactionRoute)
+        for _ in 0..<1000 where engine.waitingRequest == nil { await Task.yield() }
+        #expect(engine.waitingRequest?.route is TransactionRoute)
         #expect(wallet.path.isEmpty)
 
         lifetime.synchronize(engine.routePresentation(from: home, matching: .sheet))

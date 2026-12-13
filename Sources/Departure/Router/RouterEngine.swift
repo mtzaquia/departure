@@ -37,16 +37,12 @@ final class RouterEngine: Identifiable, Equatable {
 
     let tree: RouteTree
 
-    @ObservationIgnored
-    var pendingRoute: PendingNavigation?
-
+    // Resolver ownership, its latest waiter, and the last accepted request
+    // are distinct while native views finish leaving or mounting.
     @ObservationIgnored var presentationAdmission: PresentationRequest?
-    @ObservationIgnored var bufferedPresentationRequest: PresentationRequest?
+    @ObservationIgnored var waitingRequest: PresentationRequest?
     var acceptedPresentationRequest: PresentationRequest?
-
-    var isPresentationRequestInProgress: Bool {
-        presentationAdmission != nil || acceptedPresentationRequest != nil
-    }
+    @ObservationIgnored var pendingPresentation: NavigationOperation?
 
     /// Operations retain their outgoing projections until native teardown completes.
     var navigationOperations: [NavigationOperation] = []

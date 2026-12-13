@@ -24,9 +24,7 @@ import Observation
 import Foundation
 
 extension RouterEngine {
-    /// One accepted transition owns its plan, outgoing views and continuation anchor.
-    /// A branch awaiting its host retains this same operation after native teardown;
-    /// explicit stages prevent completed teardown from retaining a captured plan.
+    /// Removal and insertion can finish in either order. The caller waits for both.
     @Observable
     final class NavigationOperation {
         struct Presentation {
@@ -40,139 +38,88 @@ extension RouterEngine {
             let disablesAnimation: Bool
         }
 
-        enum Stage {
-            case preparingUnwind(RouteTree.UnwindPlan)
-            case preparingPresentation(RouteTree.UnwindPlan, Presentation)
-            case unwinding(RouteTree.UnwindPlan, destination: RouteScope?)
-            case unwindingForPresentation(RouteTree.UnwindPlan, Presentation)
-            case awaitingHost(Presentation)
+        private enum Removal {
+            case planned(RouteTree.UnwindPlan)
+            case committed(RouteTree.UnwindPlan)
+            case finished
+        }
+
+        private enum Insertion {
+            case pending(Presentation)
             case finished(RouteScope?)
         }
 
-        @ObservationIgnored private(set) var stage: Stage
+        @ObservationIgnored private var removal: Removal
+        @ObservationIgnored private var insertion: Insertion
         @ObservationIgnored private var completion: CheckedContinuation<RouteScope?, Never>?
         var outgoing: [PresentationKey: Outgoing] = [:]
         var rehostingGlobal: RouteScope?
 
-        var plan: RouteTree.UnwindPlan? {
-            switch stage {
-            case .preparingUnwind(let plan), .preparingPresentation(let plan, _),
-                 .unwinding(let plan, _), .unwindingForPresentation(let plan, _): plan
-            case .awaitingHost, .finished: nil
+        init(plan: RouteTree.UnwindPlan, presentation: Presentation? = nil) {
+            removal = .planned(plan)
+            insertion = presentation.map(Insertion.pending) ?? .finished(nil)
+        }
+
+        init(awaitingHost presentation: Presentation) {
+            removal = .finished
+            insertion = .pending(presentation)
+        }
+
+        var uncommittedUnwind: RouteTree.UnwindPlan? {
+            guard case .planned(let plan) = removal, presentation == nil else { return nil }
+            return plan
+        }
+
+        var removedScopes: [RouteScope] {
+            switch removal {
+            case .planned(let plan), .committed(let plan): plan.removedScopes
+            case .finished: []
             }
         }
 
         var presentation: Presentation? {
-            switch stage {
-            case .preparingPresentation(_, let presentation),
-                 .unwindingForPresentation(_, let presentation), .awaitingHost(let presentation): presentation
-            case .preparingUnwind, .unwinding, .finished: nil
-            }
+            guard case .pending(let presentation) = insertion else { return nil }
+            return presentation
         }
 
-        var removedScopes: [RouteScope] { plan?.removedScopes ?? [] }
-
-        private var destination: RouteScope? {
-            switch stage {
-            case .unwinding(_, let scope), .finished(let scope): scope
-            default: nil
-            }
+        var awaitingHost: Presentation? {
+            guard case .finished = removal else { return nil }
+            return presentation
         }
 
-        init(plan: RouteTree.UnwindPlan, presentation: Presentation? = nil) {
-            if let presentation { stage = .preparingPresentation(plan, presentation) }
-            else { stage = .preparingUnwind(plan) }
-        }
-
-        init(awaitingHost presentation: Presentation) { stage = .awaitingHost(presentation) }
-
-        /// Committing twice must not reapply a captured plan to a changed tree.
+        /// A native dismissal can refresh an unwind after its handler runs.
+        /// Never apply the same removal twice.
         func commit(updatedUnwindPlan: RouteTree.UnwindPlan? = nil) -> RouteTree.UnwindPlan? {
-            switch stage {
-            case .preparingUnwind(let original):
-                let plan = updatedUnwindPlan ?? original
-                stage = .unwinding(plan, destination: nil)
-                return plan
-            case .preparingPresentation(let plan, let presentation):
-                stage = .unwindingForPresentation(plan, presentation)
-                return plan
-            default: return nil
-            }
+            guard case .planned(let original) = removal else { return nil }
+            let plan = updatedUnwindPlan ?? original
+            removal = .committed(plan)
+            return plan
         }
 
-        func discardPresentation() {
-            switch stage {
-            case .preparingPresentation(let plan, _): stage = .preparingUnwind(plan)
-            case .unwindingForPresentation(let plan, _): stage = .unwinding(plan, destination: nil)
-            case .awaitingHost: stage = .finished(nil)
-            default: break
-            }
-            resumeCompletion()
+        func finishTeardown() {
+            removal = .finished
+            outgoing = [:]
+            resumeIfFinished()
         }
 
-        func finishTeardown(awaitingHost: Bool) {
-            if awaitingHost, let presentation { stage = .awaitingHost(presentation) }
-            else { stage = .finished(destination) }
-            resumeCompletion()
+        func discardPresentation() { completePresentation(at: nil) }
+
+        func completePresentation(at scope: RouteScope?) {
+            guard case .pending = insertion else { return }
+            insertion = .finished(scope)
+            resumeIfFinished()
         }
 
-        func completePresentation(at scope: RouteScope) {
-            if let plan { stage = .unwinding(plan, destination: scope) }
-            else { stage = .finished(scope) }
-            resumeCompletion()
-        }
-
-        /// Teardown can finish before branch installation. The original caller
-        /// stays attached to this operation through that native staging boundary.
         func waitForPresentation() async -> RouteScope? {
-            if case .finished(let scope) = stage { return scope }
+            if case .finished = removal, case .finished(let result) = insertion { return result }
             return await withCheckedContinuation { completion = $0 }
         }
 
-        private func resumeCompletion() {
-            guard case .finished(let scope) = stage else { return }
-            let continuation = completion
+        private func resumeIfFinished() {
+            guard case .finished = removal, case .finished(let result) = insertion else { return }
+            let waiter = completion
             completion = nil
-            continuation?.resume(returning: scope)
-        }
-
-    }
-
-    /// The global latest request slot may await either coordination or a branch host.
-    enum PendingNavigation {
-        final class Request {
-            let route: any Route
-            var continuation: CheckedContinuation<Bool, Never>?
-
-            init(route: any Route) {
-                self.route = route
-            }
-
-            func resume(_ ready: Bool = false) {
-                let continuation = self.continuation
-                self.continuation = nil
-                continuation?.resume(returning: ready)
-            }
-        }
-
-        case request(Request)
-        case presentation(NavigationOperation)
-
-        var request: Request? {
-            if case let .request(request) = self { return request }
-            return nil
-        }
-
-        var operation: NavigationOperation? {
-            if case let .presentation(operation) = self { return operation }
-            return nil
-        }
-
-        var route: (any Route)? {
-            switch self {
-            case .request(let request): request.route
-            case .presentation(let operation): operation.presentation?.route
-            }
+            waiter?.resume(returning: result)
         }
     }
 }

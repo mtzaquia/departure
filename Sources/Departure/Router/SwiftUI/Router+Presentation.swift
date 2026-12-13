@@ -100,7 +100,7 @@ extension RouterEngine {
         // If a lower native dismissal is entering its handler, callbacks from
         // the hierarchy being replaced do not dismiss its surviving globals.
         if navigationOperations.contains(where: { operation in
-            guard case .preparingUnwind(let plan) = operation.stage, let global = plan.survivingGlobal,
+            guard let plan = operation.uncommittedUnwind, let global = plan.survivingGlobal,
                   global.presentation?.nativeHost !== nativeHostForSurvivingGlobal(in: plan) else { return false }
             return scope.ancestry.contains { $0 === global }
         }) { return }

@@ -49,6 +49,8 @@ When you call `present`, Departure makes three decisions.
 2. **Find the declaration.** Start from the live caller. A container can use its selected flow. Other branches expose their root declarations. If several branches tie, choose one with `branch(...)`.
 3. **Keep, reuse or insert.** An equal value at the matched declaration can keep the current visit or reveal a previous one. Otherwise, create a visit. A profile shown in a sheet and the same profile pushed by a different declaration are separate visits.
 
+**Automatic crawlback is intentional.** On `A → B → C`, if B declares pushes for C and D, call `await router.present(D())` directly from C. Departure finds B, keeps that visit, removes C and pushes D. The result is `A → B → D`. Do not add a preceding `unwind` to this flow. It would invalidate C’s router. See the [map and example](docs/routing.md#present-a-sibling-by-crawling-back).
+
 An accepted request can wait for an outgoing view to leave or a branch host to arrive. Completion does not guarantee that the new view has appeared.
 
 An explicit unwind or native dismissal starts a matching handler on a surviving ancestor before removing the destination. Removing a destination to present another route skips that notification. A reset keeps the app root and can retain inactive history in surviving branches.

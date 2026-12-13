@@ -196,6 +196,33 @@ WithRouter(routes: routes, presentationModifier: AppRoutePresentationModifier())
 
 The modifier reads the destination's live presentation state. Both `context.environment.usesSheetChrome` in the destination builder and `@Environment(\.usesSheetChrome)` in its view receive the value. An adapted cover and a push within a sheet both receive `false` in this example. Use `isWithinSheetRoute` to include pushes and replacements within a sheet.
 
+## Present a sibling by crawling back
+
+Suppose the current path is `A → B → C`. A declares B, and B declares pushes for both C and D.
+
+```swift
+let routes = RouteMap {
+  Push(A.self) {
+    Push(B.self) {
+      Push(C.self)
+      Push(D.self)
+    }
+  }
+}
+```
+
+From C, use a single call.
+
+```swift
+await router.present(D())
+```
+
+Departure looks for D at C, then finds it at B. It keeps the existing B, removes C and pushes D. The path is now **`A → B → D`**. The request can finish after C leaves because B owns the push.
+
+Skip the explicit `unwind`. Departure checks that D can be presented before removing C, so a missing declaration leaves C in place. Removing C as part of presentation skips C’s unwind handler. Unwinding C manually would also invalidate the router captured by C.
+
+The declaration determines what changes on screen. If B declares D as a sheet instead, the sheet can appear over the pushed C and leave it in the stack.
+
 ## Find the nearest eligible declaration
 
 A global request uses the root catalog and presents above the foreground flow. For local requests, Departure searches the caller and its enclosing scopes, nearest first. A branch container and overlays on its path can address the selected branch's current destination, then the selected branch root, before the container itself. A caller in another branch can discover only the branch's root declarations.

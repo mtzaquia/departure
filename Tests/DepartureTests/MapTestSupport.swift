@@ -82,6 +82,12 @@ extension RouteScope {
 
 @MainActor
 extension RouterEngine {
+    var pendingRoute: (any Route)? { pendingPresentation?.presentation?.route ?? waitingRequest?.route }
+
+    var isPresentationRequestInProgress: Bool {
+        presentationAdmission != nil || acceptedPresentationRequest != nil || waitingRequest != nil
+    }
+
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection, in scope: RouteScope) {
         scope.bindRoutingHost(RouteScope.testSelectionOwner, automatic: false, selection: selection)
         synchronizeBranchSelection(ownedBy: RouteScope.testSelectionOwner, in: scope)

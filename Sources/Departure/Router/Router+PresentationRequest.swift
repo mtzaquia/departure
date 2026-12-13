@@ -23,102 +23,180 @@
 import Foundation
 
 extension RouterEngine {
+    /// Each caller owns its resolver and its suspension. Waking a caller never
+    /// runs its resolver or inserts a destination on the waking task.
     final class PresentationRequest {
-        let readiness: PendingNavigation.Request
-        var route: any Route { readiness.route }
+        let route: any Route
+        let origin: RouteRequestOrigin
+        private(set) var continuation: CheckedContinuation<Bool, Never>?
         var isWaitingToCommit = false
-        var commitDecision: CheckedContinuation<Void, Never>?
+        private var decision: CheckedContinuation<Void, Never>?
 
-        init(_ route: any Route) {
-            readiness = PendingNavigation.Request(route: route)
+        init(_ route: any Route, origin: RouteRequestOrigin) {
+            self.route = route
+            self.origin = origin
         }
 
-        func finishCommitDecision() {
+        /// A queued request still needs its caller. After acceptance, the
+        /// matched presenter can outlive that caller during crawlback.
+        func wait(in engine: RouterEngine) async -> Bool {
+            let ready: Bool = await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter in
+                    if Task.isCancelled { waiter.resume(returning: false) }
+                    else { continuation = waiter }
+                }
+            } onCancel: {
+                Task { @MainActor in self.resume(false) }
+            }
+            return ready && !Task.isCancelled && engine.navigationSource(origin) != nil
+        }
+
+        func resume(_ ready: Bool) {
+            let waiter = continuation
+            continuation = nil
+            waiter?.resume(returning: ready)
+        }
+
+        func waitForDecision() async {
+            await withCheckedContinuation { decision = $0 }
+        }
+
+        func finishDecision() {
             isWaitingToCommit = false
-            let waiter = commitDecision
-            commitDecision = nil
+            let waiter = decision
+            decision = nil
             waiter?.resume()
         }
     }
 
-    var hasPresentationAwaitingInsertion: Bool {
-        guard let acceptedPresentationRequest else { return false }
-        return presentationAdmission !== acceptedPresentationRequest
+    @discardableResult
+    func requestRouteWhenReady(
+        _ route: any Route,
+        origin: RouteRequestOrigin? = nil,
+        reportsMissingBranch: Bool = true
+    ) async -> RouteScope? {
+        #if DEBUG
+        guard DepartureLogTrace.id != nil else {
+            return await DepartureLogTrace.$id.withValue(DepartureLogTrace.nextID(prefix: "r")) {
+                await requestRouteWhenReady(route, origin: origin, reportsMissingBranch: reportsMissingBranch)
+            }
+        }
+        #endif
+
+        let origin = origin ?? RouteRequestOrigin(scope: currentRouteScope)
+        guard !Task.isCancelled, navigationSource(origin, reportsMissingBranch: reportsMissingBranch) != nil else { return nil }
+
+        let request = PresentationRequest(route, origin: origin)
+        defer { finishPresentationRequest(request) }
+        guard await beginPresentationRequest(request) else { return nil }
+
+        log.departureDebug(.routeRequested(route: route))
+        guard let resolved = await resolveRouteChain(startingWith: route) else { return nil }
+        if isNavigating, !(await waitToCommit(request)) { return nil }
+
+        let destination = await presentResolvedRoute(resolved, request: request)
+        if !isNavigating, acceptedPresentationRequest === request {
+            await dismissInactiveBranchModal()
+        }
+        return destination.flatMap { $0.belongs(to: tree) ? $0 : nil }
     }
 
-    /// Resolution is serial. A request may yield admission once its routing
-    /// mutation has committed and only native readiness is outstanding.
-    func beginPresentationRequest(_ request: PresentationRequest) async -> Bool {
-        guard presentationAdmission != nil else {
+    // One resolver runs at a time. Only the newest caller waiting to start survives.
+    private func beginPresentationRequest(_ request: PresentationRequest) async -> Bool {
+        waitingRequest?.resume(false)
+        if presentationAdmission != nil {
+            waitingRequest = request
+            guard await request.wait(in: self), presentationAdmission === request else { return false }
+        } else {
+            waitingRequest = nil
             presentationAdmission = request
-            return true
         }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else {
-                    continuation.resume(returning: false)
-                    return
-                }
-                request.readiness.continuation = continuation
-                bufferedPresentationRequest?.readiness.resume()
-                bufferedPresentationRequest = request
-                // A request parked behind an independent unwind is still
-                // waiting for its turn. A pending insertion is already accepted.
-                if pendingRoute?.request != nil { replacePendingRoute(nil) }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard self?.bufferedPresentationRequest === request else { return }
-                self?.bufferedPresentationRequest = nil
-                request.readiness.resume()
-            }
+        if isNavigating && acceptedPresentationRequest == nil {
+            return await waitForIndependentUnwind(request)
+        }
+        return true
+    }
+
+    /// An independent unwind can start before or during resolution. A request
+    /// parked here remains replaceable until it reclaims its turn.
+    private func waitForIndependentUnwind(_ request: PresentationRequest) async -> Bool {
+        guard waitingRequest == nil else { return false }
+        presentationAdmission = nil
+        waitingRequest = request
+        repeat {
+            guard await request.wait(in: self), waitingRequest === request else { return false }
+        } while isNavigating
+        waitingRequest = nil
+        presentationAdmission = request
+        return true
+    }
+
+    /// A resolved contender gets to validate its destination before an older
+    /// accepted insertion resumes. A suspended resolver cannot hold up insertion.
+    private func waitToCommit(_ request: PresentationRequest) async -> Bool {
+        guard acceptedPresentationRequest != nil else { return await waitForIndependentUnwind(request) }
+        request.isWaitingToCommit = true
+        while isNavigating {
+            guard await request.wait(in: self) else { return false }
+        }
+        return true
+    }
+
+    func navigationDidFinish() {
+        if let current = presentationAdmission {
+            if current.isWaitingToCommit { current.resume(true) }
+        } else {
+            waitingRequest?.resume(true)
         }
     }
 
     func releasePresentationAdmission(_ request: PresentationRequest) {
         guard presentationAdmission === request else { return }
-        presentationAdmission = bufferedPresentationRequest
-        bufferedPresentationRequest = nil
-        // Keep admission reserved across the wake-up so another caller cannot
-        // overtake the granted waiter before it resumes and checks its own state.
-        presentationAdmission?.readiness.resume(true)
+        // Reserve the resolver turn before waking its next owner.
+        presentationAdmission = waitingRequest
+        waitingRequest = nil
+        presentationAdmission?.resume(true)
     }
 
-    func finishPresentationRequest(_ request: PresentationRequest) {
+    private func finishPresentationRequest(_ request: PresentationRequest) {
+        if waitingRequest === request { waitingRequest = nil }
         if acceptedPresentationRequest === request { acceptedPresentationRequest = nil }
-        request.finishCommitDecision()
+        request.finishDecision()
         releasePresentationAdmission(request)
     }
 
     func acceptPresentationRequest(_ request: PresentationRequest) {
         acceptedPresentationRequest = request
-        if pendingRoute?.operation != nil { replacePendingRoute(nil) }
-        request.finishCommitDecision()
+        replacePendingPresentation(nil)
+        request.finishDecision()
     }
 
-    /// Only a resolved contender gets a turn before an accepted request
-    /// resumes. Its live-tree validation decides which request proceeds.
     func canResumePresentation(_ request: PresentationRequest) async -> Bool {
         if acceptedPresentationRequest === request, !Task.isCancelled, !isNavigating,
            let contender = presentationAdmission, contender !== request, contender.isWaitingToCommit {
-            await withCheckedContinuation { contender.commitDecision = $0 }
+            await contender.waitForDecision()
         }
         return !Task.isCancelled && acceptedPresentationRequest === request
     }
 
-    func waitToCommitPresentation(_ request: PresentationRequest, origin: RouteRequestOrigin) async -> Bool {
-        request.isWaitingToCommit = true
-        return await withTaskCancellationHandler {
-            while isNavigating {
-                let ready = await withCheckedContinuation { continuation in
-                    if Task.isCancelled { continuation.resume(returning: false) }
-                    else { request.readiness.continuation = continuation }
-                }
-                guard ready, !Task.isCancelled, navigationSource(origin) != nil else { return false }
+    private func resolveRouteChain(startingWith route: any Route) async -> (any Route)? {
+        var candidate = route
+
+        while !Task.isCancelled {
+            let resolution: RouteResolution = await candidate.resolveRoute()
+            switch resolution {
+            case .allow:
+                return candidate
+
+            case .reroute(let rerouted):
+                log.departureDebug(.routeRerouted(from: candidate, to: rerouted))
+                candidate = rerouted
+
+            case .drop:
+                log.departureDebug(.routeDroppedResolution)
+                return nil
             }
-            return true
-        } onCancel: {
-            Task { @MainActor in request.readiness.resume() }
         }
+        return nil
     }
 }

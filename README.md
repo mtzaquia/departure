@@ -87,6 +87,8 @@ The map owns definitions independently of mounted views. `WithRouter` and destin
 
 Route maps separate type-only declarations from [composable destination bindings](docs/routing.md#compose-destination-bindings). A root-only `GlobalMap` makes shared destinations available from every live scope. See [global routes](docs/global-routes.md) for the 2FA and passcode example.
 
+**Present a sibling in one call.** If B declares pushes for C and D, calling `await router.present(D())` from C takes `A → B → C` to `A → B → D`. Departure [crawls back to B automatically](docs/routing.md#present-a-sibling-by-crawling-back). You can skip the manual unwind.
+
 All routes, including fade covers, use ordinary presentation in the existing window and inherit the presenting SwiftUI hierarchy.
 
 ## Documentation
