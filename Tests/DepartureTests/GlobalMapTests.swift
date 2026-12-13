@@ -476,7 +476,7 @@ struct GlobalMapTests {
         if hasUnmountedDetail { await owner.current.present(AppDetail()) }
         let foreground = engine.currentRouteScope
         let originalBranchPath = home.path.scopes.map(ObjectIdentifier.init)
-        #expect(foreground.isAvailableForPresentation == (branchMounted && !hasUnmountedDetail))
+        #expect(foreground.lifecycle.isAvailable == (branchMounted && !hasUnmountedDetail))
 
         await owner.current.present(StartupCover())
         let cover = engine.currentRouteScope
@@ -510,7 +510,7 @@ struct GlobalMapTests {
         await owner.current.present(AppModal())
         let cover = engine.currentRouteScope
         #expect(cover.route is AppModal)
-        #expect(!cover.isAvailableForPresentation)
+        #expect(!cover.lifecycle.isAvailable)
 
         await owner.current.present(SecondFactor())
         let sheet = engine.currentRouteScope
@@ -533,7 +533,7 @@ struct GlobalMapTests {
         await owner.current.present(AppDetail())
         let detail = engine.currentRouteScope
         #expect(detail.route is AppDetail)
-        #expect(!detail.isAvailableForPresentation)
+        #expect(!detail.lifecycle.isAvailable)
 
         await owner.current.present(SecondFactor())
         let sheet = engine.currentRouteScope
@@ -562,7 +562,7 @@ struct GlobalMapTests {
         await owner.current.present(SecondLock())
         let inner = engine.currentRouteScope
         #expect(inner.route is SecondLock)
-        #expect(!inner.isAvailableForPresentation)
+        #expect(!inner.lifecycle.isAvailable)
 
         await owner.current.present(SecondFactor())
         let sheet = engine.currentRouteScope

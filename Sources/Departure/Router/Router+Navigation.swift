@@ -238,8 +238,8 @@ extension RouterEngine {
 
         // Model-only routers have no native host to wait for. A mounted tab can
         // retain its registration while its presenter is outside the window.
-        if match.declaringScope.hasEverInstalled,
-           !branch.isAvailableForPresentation || !match.presentingScope.isAvailableForPresentation {
+        if match.declaringScope.lifecycle.hasEverInstalled,
+           !branch.lifecycle.isAvailable || !match.presentingScope.lifecycle.isAvailable {
             return .wait
         }
         return .ready
@@ -336,13 +336,13 @@ extension RouterEngine {
             #if DEBUG
             if scope === root, case .installedInWindow = event { traceMapAdoption() }
             #endif
-        case .updated(isInstalledInWindow: false): scope.hostAvailabilityDidChange(id: id)
+        case .updated(isInstalledInWindow: false): scope.lifecycle.availabilityDidChange(id: id)
         case .ended: hostDidDetach(scope, id: id)
         }
     }
 
     func hostDidAttach(_ scope: RouteScope, view: PlatformView?, id: UUID) {
-        let becameReady = scope.attachHost(view, id: id)
+        let becameReady = scope.lifecycle.attach(view, id: id)
         if becameReady {
             log.departureDebug(.scopeInstalledInView(scope: scope))
             ios17NavigationStackPushWorkaround?.routeScopeDidInstall(scope)
@@ -354,7 +354,7 @@ extension RouterEngine {
     }
 
     func hostDidDetach(_ scope: RouteScope, id: UUID) {
-        guard scope.detachHost(id: id) else { return }
+        guard scope.lifecycle.detach(id: id) else { return }
         log.departureDebug(.scopeUninstalledFromView(scope: scope))
         ios17NavigationStackPushWorkaround?.routeScopeDidLeave(scope, in: self)
     }

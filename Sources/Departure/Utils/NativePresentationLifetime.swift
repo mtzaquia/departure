@@ -64,7 +64,7 @@ final class NativePresentationLifetime {
             guard let route, route.scope !== completed.scope else { return }
             withMutation(keyPath: \.isAdmitted) { admission = .uncreated }
             phase = .presenting(route)
-            route.scope.trackNativePresentation(self)
+            route.scope.lifecycle.trackNativePresentation(self)
         case .presenting(let presentation):
             guard route?.id != presentation.id else { return }
             beginDismissal(of: presentation.id)
@@ -122,7 +122,7 @@ final class NativePresentationLifetime {
 
     func requestDismissal(of id: PresentedRoute.ID, in router: RouterEngine) {
         guard let scope = presentation?.scope, beginDismissal(of: id),
-              scope.isNativePresentationOwned(by: self) else { return }
+              scope.lifecycle.isNativePresentationOwned(by: self) else { return }
         router.nativePresentationDidDismiss(scope)
     }
 
@@ -131,7 +131,7 @@ final class NativePresentationLifetime {
         guard let presentation, presentation.id == id else { return }
         // Owner destruction may be the first native event. A requested dismissal
         // already started its unwind, even if its before-commit callback is pending.
-        if isPresented, presentation.scope.isNativePresentationOwned(by: self) {
+        if isPresented, presentation.scope.lifecycle.isNativePresentationOwned(by: self) {
             router.nativePresentationDidDismiss(presentation.scope)
         }
         finish(presentation)
@@ -139,6 +139,6 @@ final class NativePresentationLifetime {
 
     private func finish(_ presentation: PresentedRoute) {
         phase = .idle(CompletedOccurrence(scope: presentation.scope))
-        presentation.scope.nativePresentationDidEnd()
+        presentation.scope.lifecycle.nativePresentationDidEnd()
     }
 }

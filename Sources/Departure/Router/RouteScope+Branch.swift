@@ -82,7 +82,7 @@ extension RouteScope {
         // Anchor the native modal outside the tab, without moving its route.
         return enclosingBranches.last { owner, _ in
             owner.modalRoot === presentingRoot && !owner.isConcurrent
-                && owner.isAvailableForPresentation && owner.presentationHostID != nil
+                && owner.lifecycle.isAvailable && owner.presentationHostID != nil
         }?.owner ?? self
     }
 
@@ -91,6 +91,6 @@ extension RouteScope {
         // A global can outlive a native pop. Prefer the outermost available
         // host at this modal level while keeping logical ancestry.
         let hosts = ancestry.reversed().filter { $0.modalRoot === presentingRoot && $0.presentationHostID != nil }
-        return hosts.first(where: \.isAvailableForPresentation) ?? hosts.first ?? self
+        return hosts.first(where: \.lifecycle.isAvailable) ?? hosts.first ?? self
     }
 }

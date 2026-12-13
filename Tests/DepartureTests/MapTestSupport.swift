@@ -94,7 +94,7 @@ extension RouterEngine {
     }
     func routeScopeDidInstallInView(_ scope: RouteScope) { hostDidAttach(scope, view: nil, id: UUID()) }
     func routeScopeDidLeaveView(_ scope: RouteScope) {
-        if let id = scope.hostID { hostDidDetach(scope, id: id) }
+        if let id = scope.lifecycle.hostID { hostDidDetach(scope, id: id) }
     }
 }
 
@@ -125,6 +125,6 @@ extension RouteScope {
     @discardableResult
     func waitUntilUninstalled() async -> Bool {
         // Committed teardown owns its lifetime even if the requesting task cancels.
-        await RouteScopeReadiness.wait(in: self, cancellable: false) { !self.isInstalledInView }
+        await RouteScopeReadiness.wait(in: self, cancellable: false) { !self.lifecycle.isInstalled }
     }
 }

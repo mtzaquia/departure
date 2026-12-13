@@ -49,7 +49,7 @@ import Testing
         await Router(engine: engine, scope: owner).present(route)
         let appended = try #require(engine.tree.rootPath.last)
         #expect(appended.route is HomeDetailRoute)
-        #expect(!appended.isInstalledInView)
+        #expect(!appended.lifecycle.isInstalled)
 
         let path = engine.tree.rootPath.departureDebugPathDescription
         let event = DepartureLogEvent.routeAppended(route: route, path: path, match: match)

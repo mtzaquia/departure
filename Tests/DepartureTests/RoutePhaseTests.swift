@@ -25,7 +25,7 @@ import Testing
         #expect(engine.root.belongs(to: engine.tree))
         #expect(home.belongs(to: engine.tree))
         #expect(wallet.belongs(to: engine.tree))
-        #expect(!wallet.isInstalledInView)
+        #expect(!wallet.lifecycle.isInstalled)
 
         await Router(engine: engine, scope: engine.root).branch(AppTab.wallet).present(SettingsRoute())
         #expect(engine.root.activeBranch == AnyHashable(AppTab.wallet))

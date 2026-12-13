@@ -65,7 +65,7 @@ import RouteDomainFixtures
         })
         await engine.present(DomainOnlyRoute())
         let scope = try #require(engine.tree.rootPath.last)
-        #expect(!scope.isInstalledInView)
+        #expect(!scope.lifecycle.isInstalled)
         #expect(scope.definitions.routeBinding(for: SettingsRoute.self) != nil)
     }
 

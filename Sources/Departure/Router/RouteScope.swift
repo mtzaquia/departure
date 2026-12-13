@@ -22,30 +22,11 @@
 
 import Foundation
 import Observation
-#if canImport(UIKit)
-import UIKit
-#else
-import AppKit
-#endif
 
+/// A root, branch or destination in the navigation tree. Its identity and path
+/// survive view replacement. Only live edges determine membership.
 @Observable
 final class RouteScope: Identifiable {
-    final class UnwindHandlerDelivery {
-        struct Key: Hashable {
-            let receiver: ObjectIdentifier
-            let hook: HookDeclarationIdentity
-        }
-
-        let key: Key
-        let entry: Task<Void, Never>
-        var participants = 1
-
-        init(key: Key, entry: Task<Void, Never>) {
-            self.key = key
-            self.entry = entry
-        }
-    }
-
     @ObservationIgnored var id: AnyHashable
 
     @ObservationIgnored let route: (any Route)?
@@ -56,33 +37,6 @@ final class RouteScope: Identifiable {
     @ObservationIgnored private(set) var branchScopes = OrderedStorage<AnyHashable, RouteScope>()
     @ObservationIgnored var isPendingBranchDismissal = false
 
-    private struct Weak<Value: AnyObject> { weak var value: Value? }
-
-    // A model-only host has no anchor. A released native anchor stays unavailable.
-    private struct Host {
-        let id: UUID
-        let anchor: Weak<PlatformView>?
-        var isAvailable: Bool { anchor.map { $0.value?.window != nil } ?? true }
-    }
-    private enum PresentationCompletion {
-        case host
-        case native(Weak<NativePresentationLifetime>)
-    }
-    @ObservationIgnored private var presentationCompletion: PresentationCompletion = .host
-    @ObservationIgnored private(set) var nativePresentationGeneration = 0
-    @ObservationIgnored private var host: Host?
-    // Publish only the selected presentation host. Refreshing a binding on the same
-    // modifier must not invalidate SwiftUI's presentation hierarchy.
-    @ObservationIgnored private var routingHosts = OrderedStorage<RouteScopeAttachment.ID, RoutingHost>() {
-        didSet { presentationHost = RoutingHost.Owner(routingHosts) }
-    }
-    private(set) var presentationHost: RoutingHost.Owner = .missing
-    @ObservationIgnored private var hookSources: [AnyHashable: [AnyHookDeclaration]] = [:]
-    @ObservationIgnored var unwindHandlerDeliveries: [UnwindHandlerDelivery.Key: UnwindHandlerDelivery] = [:]
-    @ObservationIgnored private var attachments: [Weak<RouteScopeAttachment>] = []
-    @ObservationIgnored private var readinessWaits: [Weak<RouteScopeReadiness>] = []
-    @ObservationIgnored private(set) var hasEverInstalled = false
-
     @ObservationIgnored private lazy var ownedPath = RoutePath(owner: self)
     @ObservationIgnored weak var anchorTree: RouteTree?
     @ObservationIgnored private weak var presentedModal: RouteScope?
@@ -90,62 +44,13 @@ final class RouteScope: Identifiable {
 
     @ObservationIgnored private(set) var presentation: RouteScopePresentation?
 
-    var isInstalledInView: Bool {
-        access(keyPath: \.isInstalledInView)
-        return host != nil
-    }
-    var isAvailableForPresentation: Bool {
-        access(keyPath: \.isAvailableForPresentation)
-        guard let host else { return false }
-        // Model-only hosts have no anchor; a destroyed native anchor remains unavailable.
-        return host.isAvailable
-    }
+    @ObservationIgnored private(set) lazy var lifecycle = RouteLifecycle()
+    @ObservationIgnored var hooks = RouteHooks()
 
-    /// AppKit dismissal also ends descendants whose managed hosts remain cached.
-    var isAwaitingPresentationEnd: Bool {
-        isAwaitingOwnPresentationEnd
-            && !nativePresentationAncestors.contains { !$0.isAwaitingOwnPresentationEnd }
-    }
-
-    private var isAwaitingOwnPresentationEnd: Bool {
-        switch presentationCompletion {
-        case .host: isInstalledInView
-        case .native(let owner): owner.value?.presentation?.scope === self
-        }
-    }
-
-    private var nativePresentationAncestors: [RouteScope] {
-        #if canImport(AppKit)
-        // AppKit can cache a sheet's managed hosts after native dismissal.
-        return ancestry.dropFirst().filter {
-            if case .native = $0.presentationCompletion { return true }
-            return false
-        }
-        #else
-        // UIKit needs each managed controller's teardown before reusing its stack.
-        return []
-        #endif
-    }
-
-    func trackNativePresentation(_ owner: NativePresentationLifetime) {
-        presentationCompletion = .native(.init(value: owner))
-    }
-    func nativePresentationDidEnd() { checkReadiness() }
-    func isNativePresentationOwned(by owner: NativePresentationLifetime) -> Bool {
-        if case .native(let current) = presentationCompletion { return current.value === owner }
-        return false
-    }
-
-    func endNativePresentationForRehosting() {
-        nativePresentationGeneration += 1
-        if case .native(let owner) = presentationCompletion {
-            presentationCompletion = .native(.init(value: nil))
-            owner.value?.beginDismissal(of: ObjectIdentifier(self))
-            checkReadiness()
-        }
-    }
-
-    var hostID: UUID? { host?.id }
+    // Publish only the selected presentation host. Refreshing a binding on the same
+    // modifier must not invalidate SwiftUI's presentation hierarchy.
+    @ObservationIgnored private(set) var routingHosts = OrderedStorage<RouteScopeAttachment.ID, RoutingHost>()
+    private(set) var presentationHost: RoutingHost.Owner = .missing
 
     var presentationOrigin: RouteScope? {
         presentation?.origin
@@ -288,68 +193,22 @@ extension RouteScope {
         presentation = RouteScopePresentation(origin: landing, nativeHost: host, declaration: declaration)
         landing.connect(self)
     }
-}
 
-// MARK: - Physical Hosting
-
-extension RouteScope {
-    enum Ownership: Equatable { case pending, managed, unmanaged }
+    // MARK: - Branch selection
 
     @discardableResult
-    func attachHost(_ view: PlatformView?, id: UUID) -> Bool {
-        let becameInstalled = host == nil
-        updateHost(Host(id: id, anchor: view.map { Weak(value: $0) }))
-        return becameInstalled
-    }
-
-    @discardableResult
-    func detachHost(id: UUID) -> Bool {
-        guard host?.id == id else { return false }
-        updateHost(nil)
+    func setActiveBranch(_ branch: AnyHashable, writesBinding: Bool = true) -> Bool {
+        guard !hasConflictingBranchSelection else { return false }
+        if writesBinding, let selection = branchSelection, !selection.setValue(branch) { return false }
+        if activeBranch != branch { activeBranch = branch }
         return true
     }
-
-    func hostAvailabilityDidChange(id: UUID) {
-        guard host?.id == id else { return }
-        updateHost(host)
-    }
-
-    // Replacing an anchor or leaving its window can change availability
-    // without ending the installation. Keep those observations independent.
-    private func updateHost(_ next: Host?) {
-        withMutation(keyPath: \.isAvailableForPresentation) {
-            switch (host, next) {
-            case (nil, .some), (.some, nil):
-                withMutation(keyPath: \.isInstalledInView) { host = next }
-                hasEverInstalled = true
-            default:
-                host = next
-            }
-        }
-        reconcileAttachments()
-        checkReadiness()
-    }
-
-    var presentationHostID: RouteScopeAttachment.ID? { presentationHost.id }
-
-    func presentationStyles(hostedBy id: RouteScopeAttachment.ID, automaticPushIsReady: Bool) -> Set<RoutePresentationKind> {
-        guard presentationHostID == id else { return [] }
-        let globals = tree?.root.definitions.globals
-        var styles = definitions.presentationStyles.union(globals?.presentationStyles ?? [])
-        if globals != nil, activeBranch != nil, !isConcurrent {
-            // A branch sheet can become the native presenter of a global.
-            styles.formUnion([.sheet, .cover(.slide), .cover(.fade)])
-        }
-        if case .automatic = presentationHost, !automaticPushIsReady { styles.remove(.push) }
-        return styles
-    }
-
-    var hasConflictingPresentationHosts: Bool { presentationHost == .conflict }
 
     func setRoutingHost(_ host: RoutingHost?, for hostID: RouteScopeAttachment.ID) {
         let hadPresentationConflict = hasConflictingPresentationHosts
         let hadSelectionConflict = hasConflictingBranchSelection
         routingHosts[hostID] = host
+        presentationHost = RoutingHost.Owner(routingHosts)
         if hasConflictingPresentationHosts && !hadPresentationConflict {
             log.departureWarning(
                 "Scope `\(id)` has conflicting presentation hosts. Keep one explicit `.routing()` "
@@ -367,177 +226,4 @@ extension RouteScope {
             )
         }
     }
-
-    // Only branch bindings participate in selection, independently of
-    // which modifier owns presentation.
-    private var selections: [AnyRouteBranchSelection] { routingHosts.values.compactMap(\.selection) }
-
-    var needsBranchSelectionSynchronization: Bool {
-        guard let activeBranch else { return false }
-        return selections.contains { $0.value() != activeBranch }
-    }
-
-    var hasConflictingBranchSelection: Bool { selections.count > 1 }
-
-    var branchSelection: AnyRouteBranchSelection? {
-        let bindings = selections
-        return bindings.count == 1 ? bindings.first : nil
-    }
-
-    func branchSelection(ownedBy id: RouteScopeAttachment.ID) -> AnyRouteBranchSelection? {
-        hasConflictingBranchSelection ? nil : routingHosts[id]?.selection
-    }
-
-    @discardableResult
-    func setActiveBranch(_ branch: AnyHashable, writesBinding: Bool = true) -> Bool {
-        guard !hasConflictingBranchSelection else { return false }
-        if writesBinding, let selection = branchSelection, !selection.setValue(branch) { return false }
-        if activeBranch != branch { activeBranch = branch }
-        return true
-    }
-
-    func restoreBranchSelection() {
-        guard let activeBranch else { return }
-        for selection in selections where selection.value() != activeBranch {
-            _ = selection.setValue(activeBranch)
-        }
-    }
-
-    // Sources own captured closures. Resolution is derived, so updates and removal
-    // cannot leave a second cache or an implicit mount-order winner behind.
-    private var hookBindings: [HookDeclarationIdentity: DeclarationBinding<AnyHookDeclaration>] {
-        var bindings: [HookDeclarationIdentity: DeclarationBinding<AnyHookDeclaration>] = [:]
-        for declarations in hookSources.values {
-            for declaration in declarations {
-                let identity = declaration.identity
-                bindings[identity] = bindings[identity] == nil ? .declared(declaration) : .conflict
-            }
-        }
-        return bindings
-    }
-
-    func hookBinding(for identity: HookDeclarationIdentity, in tree: RouteTree) -> DeclarationBinding<AnyHookDeclaration>? {
-        guard belongs(to: tree) else { return nil }
-        return hookBindings[identity]
-    }
-
-    func installHookDeclarations(sourceID: AnyHashable = "default", hookDeclarations: [AnyHookDeclaration]) {
-        let previous = hookBindings
-        hookSources[sourceID] = hookDeclarations
-        let updated = hookBindings
-        for (identity, binding) in updated {
-            guard case .conflict = binding else { continue }
-            if case .conflict? = previous[identity] { continue }
-            let description = hookSources.values.joined().first { $0.identity == identity }?.description ?? "\(identity)"
-            log.departureWarning(
-                "Conflicting hook declarations for `\(description)` in scope `\(id)`; "
-                    + "the hook is disabled until only one declaration remains."
-            )
-        }
-    }
-
-    func uninstallHookDeclarations(sourceID: AnyHashable) { hookSources[sourceID] = nil }
-
-    func unwindHandlerBinding(for routeType: any Route.Type, payload: Any?, in tree: RouteTree) -> DeclarationBinding<AnyHookDeclaration>? {
-        guard belongs(to: tree) else { return nil }
-        let bindings = hookBindings
-        let exact = HookDeclarationIdentity.unwindHandler(ObjectIdentifier(routeType),
-            payload: payload.map { ObjectIdentifier(type(of: $0)) })
-        if let binding = bindings[exact] { return binding }
-        guard payload != nil else { return nil }
-
-        let compatible = Set(hookSources.values.joined().compactMap { declaration -> HookDeclarationIdentity? in
-            guard let handler = declaration.unwindHandler(for: routeType),
-                  handler.payloadType != nil, handler.acceptsPayload(payload) else { return nil }
-            return declaration.identity
-        })
-        guard let identity = compatible.first else { return nil }
-        guard compatible.count == 1 else {
-            log.departureWarning(
-                "Multiple payload types accept the unwind of `\(String(reflecting: routeType))` "
-                    + "in scope `\(id)`; no handler was selected. Declare a handler for the exact payload type."
-            )
-            return .conflict
-        }
-        return bindings[identity]
-    }
-
-    func ownership(of view: PlatformView) -> Ownership {
-        guard let managedView = host?.anchor?.value, let managedWindow = managedView.window else { return .pending }
-        if let window = view.window, window !== managedWindow { return .unmanaged }
-        #if canImport(UIKit)
-        guard let managedController = managedView.departureViewController,
-              let candidateController = view.departureViewController else { return .pending }
-        let managedRoot = managedController.departurePresentationRoot
-        let candidateRoot = candidateController.departurePresentationRoot
-        if candidateRoot !== managedRoot && candidateRoot.presentingViewController != nil { return .unmanaged }
-        #endif
-        return view.window == nil ? .pending : .managed
-    }
-
-    func observe(_ attachment: RouteScopeAttachment) {
-        attachments.removeAll { $0.value == nil }
-        if !attachments.contains(where: { $0.value === attachment }) { attachments.append(.init(value: attachment)) }
-    }
-
-    func stopObserving(_ attachment: RouteScopeAttachment) {
-        attachments.removeAll { $0.value == nil || $0.value === attachment }
-    }
-
-    private func reconcileAttachments() {
-        attachments.removeAll { $0.value == nil }
-        for attachment in attachments { attachment.value?.reconcile() }
-    }
-
-    func observeReadiness(_ readiness: RouteScopeReadiness) {
-        readinessWaits.removeAll { $0.value?.isPending != true }
-        readinessWaits.append(.init(value: readiness))
-    }
-
-    private func checkReadiness() {
-        readinessWaits.removeAll { $0.value?.isPending != true }
-        for waiter in readinessWaits { waiter.value?.checkReadiness() }
-    }
-
-    @discardableResult
-    func waitUntilInstalled(in engine: RouterEngine? = nil) async -> Bool {
-        let eligible: (() -> Bool)? = engine.map { engine in { self.belongs(to: engine.tree) } }
-        return await RouteScopeReadiness.wait(in: self, while: eligible) { engine == nil ? self.isInstalledInView : self.isAvailableForPresentation }
-    }
-
-    @discardableResult
-    func waitUntilPresentationEnded() async -> Bool {
-        // A child pop can already be waiting when an enclosing native modal is dismissed.
-        // Keep those completion sources observable after the outgoing graph is detached.
-        let ancestors = nativePresentationAncestors
-        return await RouteScopeReadiness.wait(in: self, observing: ancestors, cancellable: false) {
-            !self.isAwaitingOwnPresentationEnd || ancestors.contains { !$0.isAwaitingOwnPresentationEnd }
-        }
-    }
-
 }
-
-#if canImport(UIKit)
-private extension UIView {
-    var departureViewController: UIViewController? {
-        var responder: UIResponder? = self
-        while let current = responder {
-            if let controller = current as? UIViewController { return controller }
-            responder = current.next
-        }
-        return nil
-    }
-}
-
-private extension UIViewController {
-    var departurePresentationRoot: UIViewController {
-        var controller: UIViewController? = self
-        var root = self
-        while let current = controller {
-            root = current
-            controller = current.parent
-        }
-        return root
-    }
-}
-#endif

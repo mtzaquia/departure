@@ -81,7 +81,7 @@ struct RouteDestinationRenderingTests {
         let snapshot = try #require(lifetime.presentation)
         let window = mount(RouteView(scope: snapshot.scope, nativePresentation: lifetime).environment(\.routerEngine, engine))
         defer { close(window) }
-        try #require(await waitUntil { scope.isAvailableForPresentation && scope.presentationHostID != nil })
+        try #require(await waitUntil { scope.lifecycle.isAvailable && scope.presentationHostID != nil })
         #expect(lifecycleBridgeCount(in: try #require(window.contentViewForLifecycleTest)) == 1)
         lifetime.synchronize(nil)
         lifetime.didDismantleDestination(of: snapshot.id)
@@ -118,7 +118,7 @@ struct RouteDestinationRenderingTests {
         try #require(await waitUntil { router.engine.root.presentationHostID != nil })
         await router.root.present(DomainOnlyRoute())
         let parentScope = try #require(router.engine.tree.rootPath.last)
-        try #require(await waitUntil { parentScope.isInstalledInView && parentScope.presentationHostID != nil })
+        try #require(await waitUntil { parentScope.lifecycle.isInstalled && parentScope.presentationHostID != nil })
         await Router(engine: router.engine, scope: parentScope).present(NumberedRoute(number: 1))
         try #require(await waitUntil { recorder.unwindRoute != nil })
         let action = try #require(recorder.unwindRoute)
@@ -159,7 +159,7 @@ struct RouteDestinationRenderingTests {
         await router.root.present(DomainOnlyRoute())
         let scope = try #require(router.engine.tree.rootPath.last)
         try #require(await waitUntil {
-            scope.isInstalledInView && window.rootViewController?.presentedViewController?.isBeingPresented == false
+            scope.lifecycle.isInstalled && window.rootViewController?.presentedViewController?.isBeingPresented == false
         })
         let controller = try #require(window.rootViewController?.presentedViewController)
         let frame = controller.view.convert(controller.view.bounds, to: window)
@@ -202,7 +202,7 @@ struct RouteDestinationRenderingTests {
             recorder.animations.removeAll()
             await router.root.present(DomainOnlyRoute())
             let scope = try #require(router.engine.tree.rootPath.last)
-            try #require(await waitUntil { scope.isInstalledInView && !recorder.animations.isEmpty })
+            try #require(await waitUntil { scope.lifecycle.isInstalled && !recorder.animations.isEmpty })
             // Let the entrance settle before exercising a destination-owned animation.
             try await Task.sleep(for: .milliseconds(450))
 

@@ -115,7 +115,7 @@ extension RouteTree {
         if foreground.presentationDeclaration == declaration, let origin = foreground.presentationOrigin { return origin }
         let mounted = foreground.ancestry.first { scope in
             sequence(first: scope) { $0.presentation?.nativeHost }.contains {
-                $0.isAvailableForPresentation && $0.presentationHostID != nil
+                $0.lifecycle.isAvailable && $0.presentationHostID != nil
             }
         }
         guard let mounted else {

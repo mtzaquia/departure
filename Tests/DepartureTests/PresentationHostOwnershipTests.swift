@@ -25,6 +25,31 @@ import Testing
 @testable import Departure
 
 @MainActor @Suite struct PresentationHostOwnershipTests {
+    @Test func replacingAnAnchorInvalidatesAvailabilityWithoutReinstalling() {
+        let lifecycle = RouteLifecycle()
+        let first = UUID(), replacement = UUID()
+        #expect(lifecycle.attach(nil, id: first))
+        let installation = HostChanges(), availability = HostChanges()
+        withObservationTracking {
+            #expect(lifecycle.isInstalled)
+        } onChange: {
+            MainActor.assumeIsolated { installation.count += 1 }
+        }
+        withObservationTracking {
+            #expect(lifecycle.isAvailable)
+        } onChange: {
+            MainActor.assumeIsolated { availability.count += 1 }
+        }
+
+        #expect(!lifecycle.attach(PlatformView(), id: replacement))
+        #expect(!lifecycle.detach(id: first))
+        #expect(lifecycle.isInstalled && !lifecycle.isAvailable)
+        #expect(installation.count == 0)
+        #expect(availability.count == 1)
+        #expect(lifecycle.detach(id: replacement))
+        #expect(installation.count == 1)
+    }
+
     @Test func onlyTheWinningRegistrationInvalidatesPresentation() {
         let scope = RouteScope(id: "root", route: nil)
         let owner = RouteScopeAttachment.ID(), fallback = RouteScopeAttachment.ID()

@@ -126,7 +126,7 @@ extension RouterEngine {
     private struct Dismissal {
         let operation: NavigationOperation
         let source: RouteScope
-        let delivery: RouteScope.UnwindHandlerDelivery?
+        let delivery: RouteHooks.Delivery?
         let nativeGeneration: Int?
     }
 
@@ -140,7 +140,7 @@ extension RouterEngine {
         }
         let (delivery, warning) = beginUnwindHandlerDelivery(for: source, payload: payload,
             in: landing, removing: plan.removedScopes)
-        let generation: Int? = if case .nativeDismissal = plan.reason { source.nativePresentationGeneration } else { nil }
+        let generation: Int? = if case .nativeDismissal = plan.reason { source.lifecycle.nativePresentationGeneration } else { nil }
         if delivery == nil {
             commitNavigationOperation(operation)
             if let warning, !source.belongs(to: tree) { log.departureWarning(warning) }
@@ -161,15 +161,15 @@ extension RouterEngine {
         return true
     }
 
-    private func commitAfterEntry(_ delivery: RouteScope.UnwindHandlerDelivery, for dismissal: Dismissal) async -> Bool {
+    private func commitAfterEntry(_ delivery: RouteHooks.Delivery, for dismissal: Dismissal) async -> Bool {
         let source = dismissal.source
-        defer { source.releaseUnwindHandlerDelivery(delivery) }
+        defer { source.hooks.release(delivery) }
         await delivery.entry.value
         guard source.belongs(to: tree) else { return false }
         if let generation = dismissal.nativeGeneration {
             // The native callback may outlive its host. Replan against the live
             // occurrence so any global above the departing view survives.
-            guard source.nativePresentationGeneration == generation, let landing = source.previousRouteScope else { return false }
+            guard source.lifecycle.nativePresentationGeneration == generation, let landing = source.previousRouteScope else { return false }
             commitNavigationOperation(dismissal.operation, updatedUnwindPlan: nativeDismissalPlan(for: source, retaining: landing))
         } else {
             guard !Task.isCancelled else { return false }
@@ -183,7 +183,7 @@ extension RouterEngine {
         payload: Any?,
         in targetScope: RouteScope?,
         removing removedScopes: [RouteScope]
-    ) -> (delivery: RouteScope.UnwindHandlerDelivery?, warning: DepartureWarningEvent?) {
+    ) -> (delivery: RouteHooks.Delivery?, warning: DepartureWarningEvent?) {
         let removed = Set(removedScopes.map(ObjectIdentifier.init))
         guard let sourceRoute = sourceScope.route, removed.contains(ObjectIdentifier(sourceScope)),
               sourceScope.belongs(to: tree), let targetScope, targetScope.belongs(to: tree) else { return (nil, nil) }
@@ -197,34 +197,11 @@ extension RouterEngine {
             return (nil, payload.map { .unwindPayloadUnhandled(routeType: routeType, payloadType: type(of: $0)) })
         }
 
-        let key = RouteScope.UnwindHandlerDelivery.Key(receiver: ObjectIdentifier(match.scope), hook: match.identity)
-        if let delivery = sourceScope.unwindHandlerDeliveries[key] {
-            delivery.participants += 1
-            return (delivery, nil)
+        let delivery = sourceScope.hooks.beginDelivery(to: match.scope, hook: match.identity) { [weak sourceScope] in
+            guard sourceScope?.belongs(to: self.tree) == true, match.scope.belongs(to: self.tree) else { return }
+            await match.handler.invoke(sourceRoute, payload, match.scope.id)
         }
-
-        let entry = Task { @MainActor [weak sourceScope] in
-            await withCheckedContinuation { started in
-                Task { @MainActor [weak sourceScope] in
-                    // The callback enters before the entry task resumes. Every
-                    // unwind sharing this delivery waits for that same boundary.
-                    started.resume()
-                    guard sourceScope?.belongs(to: self.tree) == true, match.scope.belongs(to: self.tree) else { return }
-                    await match.handler.invoke(sourceRoute, payload, match.scope.id)
-                }
-            }
-        }
-        let delivery = RouteScope.UnwindHandlerDelivery(key: key, entry: entry)
-        sourceScope.unwindHandlerDeliveries[key] = delivery
         return (delivery, nil)
-    }
-
-}
-
-extension RouteScope {
-    func releaseUnwindHandlerDelivery(_ delivery: UnwindHandlerDelivery) {
-        delivery.participants -= 1
-        if delivery.participants == 0 { unwindHandlerDeliveries[delivery.key] = nil }
     }
 }
 

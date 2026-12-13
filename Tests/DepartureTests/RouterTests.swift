@@ -285,7 +285,7 @@ struct RouterTests {
         await engine.present(RootRoute())
         let container = engine.tree.rootPath.last!
         let home = container.branchScopes[AppTab.home]!
-        #expect(!home.isInstalledInView)
+        #expect(!home.lifecycle.isInstalled)
         await Router(engine: engine, scope: container).present(HomeDetailRoute())
         #expect(engine.tree.rootPath.last === container)
         #expect(home.path.last?.route is HomeDetailRoute)
@@ -295,8 +295,8 @@ struct RouterTests {
     @Test func nativeTeardownPreservesNamedScopeIdentity() {
         let scope = RouteScope(id: "explicit", route: nil)
         scope.define(RootRouteMap { testPush(testDestination(HomeDetailRoute.self)) }.declarations)
-        scope.attachHost(nil, id: UUID())
-        scope.detachHost(id: scope.hostID!)
+        scope.lifecycle.attach(nil, id: UUID())
+        scope.lifecycle.detach(id: scope.lifecycle.hostID!)
         #expect(scope.id == AnyHashable("explicit"))
         #expect(scope.definitions.routeBinding(for: HomeDetailRoute.self) != nil)
     }
@@ -1905,7 +1905,7 @@ struct RouterTests {
         router.routeScopeDidInstallInView(pushedScope)
         router.routeScopeDidLeaveView(pushedScope)
 
-        #expect(pushedScope.isInstalledInView == false)
+        #expect(pushedScope.lifecycle.isInstalled == false)
         #expect(router.tree.rootPath.count == 1)
         #expect(router.tree.rootPath.last === pushedScope)
         #expect(router.routePresentationBinding(from: router.root, matching: .push).wrappedValue != nil)
@@ -2015,7 +2015,7 @@ struct RouterTests {
         router.routeScopeDidInstallInView(scope)
         #expect(await firstInstallWaiter.value)
         #expect(await secondInstallWaiter.value)
-        #expect(scope.isInstalledInView)
+        #expect(scope.lifecycle.isInstalled)
 
         let firstUninstallWaiter = Task {
             await scope.waitUntilUninstalled()
@@ -2028,7 +2028,7 @@ struct RouterTests {
         router.routeScopeDidLeaveView(scope)
         #expect(await firstUninstallWaiter.value)
         #expect(await secondUninstallWaiter.value)
-        #expect(scope.isInstalledInView == false)
+        #expect(scope.lifecycle.isInstalled == false)
     }
 
     @Test func combinedUnwindPlanKeepsShallowestBoundaryForTheSamePath() {

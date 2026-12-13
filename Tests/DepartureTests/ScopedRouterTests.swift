@@ -283,7 +283,7 @@ struct ScopedRouterTests {
         let router = explicit ? root.branch("detail") : Router(engine: engine, scope: engine.root.branchScopes["sidebar"]!)
         await router.present(SettingsRoute())
         #expect(selection.value == "detail")
-        #expect(detail.isInstalledInView == false)
+        #expect(detail.lifecycle.isInstalled == false)
         #expect(engine.pendingRoute == nil)
         #expect(detail.path.last?.route is SettingsRoute)
         #expect(engine.tree.rootPath.isEmpty)

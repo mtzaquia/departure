@@ -60,7 +60,7 @@ final class RouteScopeAttachment {
         let currentView = view ?? self.view
         if registration?.scope !== target {
             detach()
-            target?.observe(self)
+            target?.lifecycle.observe(self)
         }
 
         self.view = currentView
@@ -89,7 +89,7 @@ final class RouteScopeAttachment {
     func detach() {
         lifecycleID = nil
         uninstall()
-        registration?.scope.stopObserving(self)
+        registration?.scope.lifecycle.stopObserving(self)
         registration = nil
         view = nil
     }
@@ -104,7 +104,7 @@ final class RouteScopeAttachment {
         guard let registration, let view else { return }
         let target = registration.scope
 
-        switch target.ownership(of: view) {
+        switch target.lifecycle.ownership(of: view) {
         case .pending:
             // Refresh only an exact attachment already admitted by the ownership gate.
             // Window loss prevents new admission, but does not freeze captured consumer data.

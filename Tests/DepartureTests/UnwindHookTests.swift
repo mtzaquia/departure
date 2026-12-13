@@ -596,17 +596,52 @@ struct UnwindHookTests {
         firstAttempt = attempt
         #expect(await attempt.value == false)
         #expect(source.belongs(to: engine.tree))
-        #expect(source.unwindHandlerDeliveries.isEmpty)
+        #expect(source.hooks.deliveries.isEmpty)
         #expect(recorder.payloads == ["draft"])
 
         #expect(await scoped.unwind(.current, payload: "saved"))
         #expect(engine.tree.rootPath.isEmpty)
-        #expect(source.unwindHandlerDeliveries.isEmpty)
+        #expect(source.hooks.deliveries.isEmpty)
         #expect(recorder.payloads == ["draft", "saved"])
         #expect(recorder.events.isEmpty)
         recorder.release()
         await recorder.waitForEventCount(1)
         #expect(recorder.events == ["draft finished"])
+    }
+
+    @Test func replacingAHookOnlyChangesTheNextDelivery() async throws {
+        let engine = RouterEngine(routes: RootRouteMap { testSheet(testDestination(LoginRoute.self)) })
+        await engine.present(LoginRoute())
+        let source = try #require(engine.tree.rootPath.last)
+        let recorder = UnwindRecorder()
+        func begin() throws -> RouteHooks.Delivery {
+            try #require(engine.beginUnwindHandlerDelivery(for: source, payload: nil,
+                in: engine.root, removing: [source]).delivery)
+        }
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(LoginRoute.self) {
+                recorder.events.append("first")
+                await recorder.waitForRelease()
+                recorder.events.append("finished")
+            }.declaration
+        ])
+        let first = try begin()
+        await first.entry.value
+        engine.root.installHookDeclarations(hookDeclarations: [
+            UnwindHandler(LoginRoute.self) { recorder.events.append("next") }.declaration
+        ])
+        let overlapping = try begin()
+        #expect(overlapping === first)
+        source.hooks.release(first)
+        source.hooks.release(overlapping)
+
+        let next = try begin()
+        await next.entry.value
+        source.hooks.release(next)
+        #expect(recorder.events == ["first", "next"])
+        recorder.release()
+        await recorder.waitForEventCount(3)
+        #expect(recorder.events == ["first", "next", "finished"])
     }
 
     @Test func handlerEntryUsesTheReceiverInstanceAndMatchedPayloadKey() async throws {
@@ -640,19 +675,19 @@ struct UnwindHookTests {
         let differentReceiver = try #require(engine.beginUnwindHandlerDelivery(for: source,
             payload: "saved", in: engine.root, removing: reset.removedScopes).delivery)
         #expect(first === duplicate)
-        #expect(source.unwindHandlerDeliveries.count == 3)
+        #expect(source.hooks.deliveries.count == 3)
 
         await first.entry.value
         await differentHook.entry.value
         await differentReceiver.entry.value
         #expect(recorder.events.sorted() == ["parent 42", "parent draft", "root saved"])
-        source.releaseUnwindHandlerDelivery(first)
-        #expect(source.unwindHandlerDeliveries.count == 3)
-        source.releaseUnwindHandlerDelivery(duplicate)
-        #expect(source.unwindHandlerDeliveries.count == 2)
-        source.releaseUnwindHandlerDelivery(differentHook)
-        source.releaseUnwindHandlerDelivery(differentReceiver)
-        #expect(source.unwindHandlerDeliveries.isEmpty)
+        source.hooks.release(first)
+        #expect(source.hooks.deliveries.count == 3)
+        source.hooks.release(duplicate)
+        #expect(source.hooks.deliveries.count == 2)
+        source.hooks.release(differentHook)
+        source.hooks.release(differentReceiver)
+        #expect(source.hooks.deliveries.isEmpty)
     }
 
     @Test func routerUnwindDoesNotWaitForAsyncHandlerBody() async {
@@ -851,7 +886,7 @@ struct UnwindHookTests {
         await waitUntil { !router.isNavigating }
 
         #expect(recorder.events == ["handler"])
-        #expect(dismissedScope.unwindHandlerDeliveries.isEmpty)
+        #expect(dismissedScope.hooks.deliveries.isEmpty)
     }
 
     @Test func nativeDismissalSharesTheEntryWhenTheExplicitAttemptCancels() async throws {
@@ -869,7 +904,7 @@ struct UnwindHookTests {
                 if calls == 1 {
                     explicit?.cancel()
                     engine.nativePresentationDidDismiss(source)
-                    #expect(source.unwindHandlerDeliveries.values.first?.participants == 2)
+                    #expect(source.hooks.deliveries.values.first?.participants == 2)
                 }
             }.declaration
         ])
@@ -880,7 +915,7 @@ struct UnwindHookTests {
         await waitUntil { !engine.isNavigating }
         #expect(engine.tree.rootPath.isEmpty)
         #expect(calls == 1)
-        #expect(source.unwindHandlerDeliveries.isEmpty)
+        #expect(source.hooks.deliveries.isEmpty)
     }
 
     @Test func repeatedRouteInstancesDeliverIndependently() async throws {

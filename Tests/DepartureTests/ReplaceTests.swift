@@ -127,7 +127,7 @@ struct ReplaceTests {
         let fixture = ReplaceFixture()
         await fixture.router.branch("wallet").present(SelectedRoute(number: 1))
         let old = try #require(fixture.wallet.path.first)
-        old.attachHost(nil, id: UUID())
+        old.lifecycle.attach(nil, id: UUID())
         let first = Task { await fixture.router.branch("wallet").present(SelectedRoute(number: 2)) }
         while fixture.engine.pendingRoute == nil { await Task.yield() }
         #expect(fixture.wallet.path.isEmpty)

@@ -36,3 +36,48 @@ enum RoutingHost {
         }
     }
 }
+
+extension RouteScope {
+    var presentationHostID: RouteScopeAttachment.ID? { presentationHost.id }
+
+    func presentationStyles(hostedBy id: RouteScopeAttachment.ID, automaticPushIsReady: Bool) -> Set<RoutePresentationKind> {
+        guard presentationHostID == id else { return [] }
+        let globals = tree?.root.definitions.globals
+        var styles = definitions.presentationStyles.union(globals?.presentationStyles ?? [])
+        if globals != nil, activeBranch != nil, !isConcurrent {
+            // A branch sheet can become the native presenter of a global.
+            styles.formUnion([.sheet, .cover(.slide), .cover(.fade)])
+        }
+        if case .automatic = presentationHost, !automaticPushIsReady { styles.remove(.push) }
+        return styles
+    }
+
+    var hasConflictingPresentationHosts: Bool { presentationHost == .conflict }
+
+    // Only branch bindings participate in selection, independently of
+    // which modifier owns presentation.
+    private var selections: [AnyRouteBranchSelection] { routingHosts.values.compactMap(\.selection) }
+
+    var needsBranchSelectionSynchronization: Bool {
+        guard let activeBranch else { return false }
+        return selections.contains { $0.value() != activeBranch }
+    }
+
+    var hasConflictingBranchSelection: Bool { selections.count > 1 }
+
+    var branchSelection: AnyRouteBranchSelection? {
+        let bindings = selections
+        return bindings.count == 1 ? bindings.first : nil
+    }
+
+    func branchSelection(ownedBy id: RouteScopeAttachment.ID) -> AnyRouteBranchSelection? {
+        hasConflictingBranchSelection ? nil : routingHosts[id]?.selection
+    }
+
+    func restoreBranchSelection() {
+        guard let activeBranch else { return }
+        for selection in selections where selection.value() != activeBranch {
+            _ = selection.setValue(activeBranch)
+        }
+    }
+}

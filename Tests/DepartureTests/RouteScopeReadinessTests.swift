@@ -14,7 +14,7 @@ import Testing
         for _ in 0..<1000 where !started { await Task.yield() }
         installation.cancel()
         #expect(!(await installation.value))
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
         // A fresh wait still observes installation normally.
         let next = Task { await engine.root.waitUntilInstalled(in: engine) }
         engine.routeScopeDidInstallInView(engine.root)
@@ -34,7 +34,7 @@ import Testing
         for _ in 0..<1000 where engine.tree.rootPath.isEmpty { await Task.yield() }
         let destinationScope = try #require(engine.tree.rootPath.last)
         #expect(retained != nil)
-        #expect(!destinationScope.isInstalledInView)
+        #expect(!destinationScope.lifecycle.isInstalled)
         #expect(await engine.resetToRoot())
         for _ in 0..<1000 where retained != nil { await Task.yield() }
         #expect(retained == nil)
@@ -51,22 +51,22 @@ import Testing
             return await scope.waitUntilInstalled()
         }
         for _ in 0..<1000 where !started { await Task.yield() }
-        scope.attachHost(nil, id: first)
-        scope.detachHost(id: first)
+        scope.lifecycle.attach(nil, id: first)
+        scope.lifecycle.detach(id: first)
         #expect(await installation.value)
-        #expect(!scope.isInstalledInView)
+        #expect(!scope.lifecycle.isInstalled)
 
-        scope.attachHost(nil, id: first)
+        scope.lifecycle.attach(nil, id: first)
         started = false
         let uninstallation = Task {
             started = true
             return await scope.waitUntilUninstalled()
         }
         for _ in 0..<1000 where !started { await Task.yield() }
-        scope.detachHost(id: first)
-        scope.attachHost(nil, id: replacement)
+        scope.lifecycle.detach(id: first)
+        scope.lifecycle.attach(nil, id: replacement)
         #expect(await uninstallation.value)
-        #expect(scope.isInstalledInView)
+        #expect(scope.lifecycle.isInstalled)
     }
 
     private func destination<R: Route>(_ type: R.Type) -> RouteDestination<R> {

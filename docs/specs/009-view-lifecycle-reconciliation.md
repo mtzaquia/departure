@@ -1,5 +1,19 @@
 # View lifecycle and model reconciliation
 
+## Current implementation
+
+When a user switches tabs, SwiftUI can disconnect the old tab’s view while Departure keeps its pushed screens. Three questions explain what survives.
+
+| Question | Where to look |
+| --- | --- |
+| Can this visit still issue a command? | [RouteScope](../../Sources/Departure/Router/RouteScope.swift) follows the tree’s live edges back to the app root. |
+| Can SwiftUI present here now? | [RouteLifecycle](../../Sources/Departure/Router/SwiftUI/RouteLifecycle.swift) distinguishes an installed host from one attached to a window. Replacing the host can change availability without ending the visit. |
+| Which callback runs? | [RouteHooks](../../Sources/Departure/Router/RouteHooks.swift) resolves the current declarations. Overlapping unwinds of the same visit share entry into the same handler. A refresh affects the next delivery. |
+
+A sheet or cover can finish dismissing while its host remains installed. [NativePresentationLifetime](../../Sources/Departure/Utils/NativePresentationLifetime.swift) tracks the rendered destination through that dismissal.
+
+## Original investigation
+
 Status: accepted and implemented, 2026-10-09. The investigation below records the evidence and limits that led to the implementation.
 
 The investigation compares the main-branch sheet fix at `9276ee9f8e83daaf93c9790e30e2bf491881265a` with the map rewrite at `4128228`. The initial investigation preserved concurrent work and ran experiments in isolated copies. The implementation follows the resulting audit on the map branch.
@@ -40,7 +54,7 @@ Modal completion should be acknowledged by its adapter's native completion event
 
 ### Presentation lifetime is implemented several times
 
-The current implementations include:
+The original investigation identified these implementations.
 
 | Adapter | Native lifetime representation |
 | --- | --- |
@@ -50,7 +64,7 @@ The current implementations include:
 | Elevated system sheet / slide cover | Separate `@State isPresented` started after base installation. |
 | UIKit cross-dissolve presenter | Another presented ID, pending snapshot, hosting controller, and native dismissal handling. |
 
-See [native styles](../../Sources/Departure/Modifiers/NativePresentationStyleModifier.swift), [fade presentation](../../Sources/Departure/Modifiers/CoverFadePresentationStyleModifier.swift), [elevated presentation](../../Sources/Departure/Views/ElevatedPriorityHost.swift), and [window ownership](../../Sources/Departure/UIKit/ElevatedPriorityPresentationWindowBridge.swift).
+The adapters at `4128228` included [native styles](https://github.com/mtzaquia/departure/blob/4128228fb23b6d802f72054ad3db5e39f446c5e3/Sources/Departure/Modifiers/NativePresentationStyleModifier.swift), [fade presentation](https://github.com/mtzaquia/departure/blob/4128228fb23b6d802f72054ad3db5e39f446c5e3/Sources/Departure/Modifiers/CoverFadePresentationStyleModifier.swift), [elevated presentation](https://github.com/mtzaquia/departure/blob/4128228fb23b6d802f72054ad3db5e39f446c5e3/Sources/Departure/Views/ElevatedPriorityHost.swift), and [window ownership](https://github.com/mtzaquia/departure/blob/4128228fb23b6d802f72054ad3db5e39f446c5e3/Sources/Departure/UIKit/ElevatedPriorityPresentationWindowBridge.swift).
 
 Actual native presentation can outlive membership in the logical tree, so some retained adapter state is necessary. It cannot be derived exclusively from X/Y/Z membership. However, occurrence validation, retaining the outgoing destination, accepting dismissal once, and acknowledging completion are common responsibilities. They should have one contract and common implementation where native semantics permit it.
 

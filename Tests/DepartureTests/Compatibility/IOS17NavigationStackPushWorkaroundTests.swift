@@ -96,7 +96,7 @@ struct IOS17NavigationStackPushWorkaroundTests {
 
         #expect(router.tree.rootPath.last === pushedScope)
         #expect(presentation.wrappedValue?.scope === pushedScope)
-        #expect(pushedScope.hasEverInstalled == false)
+        #expect(pushedScope.lifecycle.hasEverInstalled == false)
     }
 
     @Test func disabledWorkaroundRetainsImmediatePushDismissalSemantics() async throws {
@@ -274,7 +274,7 @@ struct IOS17NavigationStackPushWorkaroundTests {
 
         await router.waitForPresentationsToEnd([scope])
 
-        #expect(scope.isInstalledInView == false)
+        #expect(scope.lifecycle.isInstalled == false)
     }
 
     @Test func staleViewExitWatchdogCannotDetachAReplacementHost() async throws {
@@ -292,10 +292,10 @@ struct IOS17NavigationStackPushWorkaroundTests {
         workaround.viewExitTimeout = .milliseconds(100)
         router.hostDidAttach(scope, view: nil, id: replacement)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(scope.isInstalledInView)
-        #expect(scope.hostID == replacement)
+        #expect(scope.lifecycle.isInstalled)
+        #expect(scope.lifecycle.hostID == replacement)
         router.hostDidDetach(scope, id: replacement)
-        #expect(!scope.isInstalledInView)
+        #expect(!scope.lifecycle.isInstalled)
     }
 
     @Test func replacementHostKeepsTheMissingExitCallbackFallback() async throws {
@@ -311,7 +311,7 @@ struct IOS17NavigationStackPushWorkaroundTests {
         await Task.yield()
         router.hostDidAttach(scope, view: nil, id: UUID())
         await wait.value
-        #expect(!scope.isInstalledInView)
+        #expect(!scope.lifecycle.isInstalled)
     }
 
     private func makeRouterWithWorkaround() -> RouterEngine {

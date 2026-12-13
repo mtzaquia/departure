@@ -160,7 +160,7 @@ struct RoutePresentationEnvironmentTests {
         }
         let host = PresentationTestHost(root)
         defer { host.close() }
-        try #require(await waitUntil { owner.engine.root.isInstalledInView })
+        try #require(await waitUntil { owner.engine.root.lifecycle.isInstalled })
         await owner.current.present(PresentationFirstRoute())
         try #require(await waitUntil { recorder.matches("push", style: .push, withinSheet: false) },
                      "Views: \(recorder.views); contexts: \(recorder.contexts)")

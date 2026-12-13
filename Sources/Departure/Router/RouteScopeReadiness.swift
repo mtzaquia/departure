@@ -43,8 +43,8 @@ final class RouteScopeReadiness {
                 readiness.eligibility = eligible
                 readiness.ready = ready
                 readiness.continuation = continuation
-                scope.observeReadiness(readiness)
-                for relatedScope in relatedScopes { relatedScope.observeReadiness(readiness) }
+                scope.lifecycle.observeReadiness(readiness)
+                for relatedScope in relatedScopes { relatedScope.lifecycle.observeReadiness(readiness) }
                 readiness.observeState()
             }
         } onCancel: {

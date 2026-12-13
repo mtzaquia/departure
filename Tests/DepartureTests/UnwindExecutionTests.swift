@@ -42,7 +42,7 @@ struct UnwindExecutionTests {
         engine.routeScopeDidLeaveView(sheet)
         await request.value
         await waitUntil { !engine.isNavigating }
-        #expect(sheet.unwindHandlerDeliveries.isEmpty)
+        #expect(sheet.hooks.deliveries.isEmpty)
         #expect(!engine.hasOutgoingPresentations)
         switch removal {
         case .unwind, .reset: #expect(engine.currentRouteScope === engine.root)
@@ -67,7 +67,7 @@ struct UnwindExecutionTests {
         engine.nativePresentationDidDismiss(visit)
         await waitUntil { !engine.isNavigating }
         #expect(calls == 1)
-        #expect(visit.unwindHandlerDeliveries.isEmpty)
+        #expect(visit.hooks.deliveries.isEmpty)
         #expect(engine.currentRouteScope === visit)
 
         engine.nativePresentationDidDismiss(visit)

@@ -101,7 +101,7 @@ struct ViewLifecycleBridgeTests {
         engine.hostDidDetach(engine.root, id: old.id)
         delivery.deliver(.updated(isInstalledInWindow: false), for: next, handler: handler)
         await stale?.value
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
         #expect(engine.root.presentationHostID == hostID)
         let teardown = delivery.deliver(.ended, for: next, handler: handler)
         await teardown?.value
@@ -117,11 +117,11 @@ struct ViewLifecycleBridgeTests {
             engine.handleHostEvent(event, scope: engine.root, view: view, id: id)
         }
         delivery.deliver(.installedInWindow(isInitial: true), for: old, handler: handler)
-        #expect(engine.root.isInstalledInView)
+        #expect(engine.root.lifecycle.isInstalled)
         let teardown = delivery.deliver(.ended, for: old, handler: handler)
         delivery.deliver(.created, for: next, handler: handler)
         await teardown?.value
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
     }
 
     @Test func creationOfANewerPreparationCoalescesUninstalledTeardown() async {
@@ -169,12 +169,12 @@ struct ViewLifecycleBridgeTests {
             if case .ended = event { teardowns += 1 }
         }
         delivery.deliver(.created, for: view, handler: handler)
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
         #expect(view.window == nil)
         let teardown = delivery.deliver(.ended, for: view, handler: handler)
         await teardown?.value
         #expect(teardowns == 1)
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
     }
 
     @Test func transientWindowRemovalDoesNotEmitLifecycleEvents() {

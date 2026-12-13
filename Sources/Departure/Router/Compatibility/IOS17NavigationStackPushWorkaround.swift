@@ -93,11 +93,11 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
 
         // iOS 17 may write nil while revealing a branch, before NavigationStack has mounted
         // the newly appended destination. An unseen push cannot be a user dismissal.
-        guard presentation.scope.hasEverInstalled else {
+        guard presentation.scope.lifecycle.hasEverInstalled else {
             return true
         }
 
-        guard presentation.scope.isInstalledInView else {
+        guard presentation.scope.lifecycle.isInstalled else {
             return false
         }
 
@@ -144,7 +144,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
                 return
             }
 
-            guard routeScope.isInstalledInView == false else {
+            guard routeScope.lifecycle.isInstalled == false else {
                 return
             }
 
@@ -162,7 +162,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
     func startViewExitWatchdogs(for routeScopes: [RouteScope], in router: RouterEngine) {
         for routeScope in routeScopes {
             let scopeID = ObjectIdentifier(routeScope)
-            guard let hostID = routeScope.hostID, viewExitWatchdogs[scopeID] == nil else {
+            guard let hostID = routeScope.lifecycle.hostID, viewExitWatchdogs[scopeID] == nil else {
                 continue
             }
 
@@ -178,11 +178,11 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
                 }
 
                 viewExitWatchdogs[scopeID] = nil
-                guard routeScope.isInstalledInView else {
+                guard routeScope.lifecycle.isInstalled else {
                     return
                 }
 
-                if routeScope.hostID != hostID {
+                if routeScope.lifecycle.hostID != hostID {
                     // The old deadline cannot detach a newer host. Keep the scope's exit
                     // wait protected by a fresh watchdog for the accepted replacement.
                     startViewExitWatchdogs(for: [routeScope], in: router)

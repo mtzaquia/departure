@@ -183,7 +183,7 @@ struct NativePresentationLifetimeTests {
         await waitUntil { engine.tree.rootPath.isEmpty }
         lifetime.completeDismissal(of: ObjectIdentifier(scope), in: engine)
         #expect(await unwind.value)
-        #expect(scope.isInstalledInView)
+        #expect(scope.lifecycle.isInstalled)
         #expect(!engine.isNavigating)
         engine.routeScopeDidLeaveView(scope)
     }
@@ -230,7 +230,7 @@ struct NativePresentationLifetimeTests {
         await waitUntil { childCompleted != nil && modalCompleted != nil }
         #expect(childCompleted == true)
         #expect(modalCompleted == true)
-        #expect(child.isInstalledInView)
+        #expect(child.lifecycle.isInstalled)
         #expect(!engine.isNavigating)
     }
 

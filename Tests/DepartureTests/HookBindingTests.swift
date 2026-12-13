@@ -271,7 +271,7 @@ struct HookBindingTests {
         let unwind = Task { await sourceRouter.unwind(.current) }
         for _ in 0..<1000 where source.belongs(to: engine.tree) { await Task.yield() }
         #expect(!source.belongs(to: engine.tree))
-        #expect(source.isInstalledInView)
+        #expect(source.lifecycle.isInstalled)
         #expect(snapshot.scope === source)
         #expect(source.branchScopes["tab"] === branch)
         let key = HookDeclarationIdentity.actionInterceptor(ObjectIdentifier(HookBindingAction.self))

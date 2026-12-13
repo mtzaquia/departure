@@ -172,7 +172,7 @@ import Testing
         #expect(engine.root.definitions.presentationStyles.isEmpty)
         #expect(wallet.definitions.presentationStyles == [.sheet])
         #expect(wallet.routeAttachments.count == 1)
-        #expect(!wallet.isInstalledInView)
+        #expect(!wallet.lifecycle.isInstalled)
         #expect(wallet.definitions.routeBinding(for: SettingsRoute.self) != nil)
     }
     @Test func concurrentBranchesShareContainerParticipation() {

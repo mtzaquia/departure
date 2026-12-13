@@ -66,7 +66,7 @@ extension RouterEngine {
                     guard let targetScope = await requestRouteWhenReady(route, origin: origin),
                           targetScope.belongs(to: tree) else { return }
 
-                    if targetScope !== sourceScope || targetScope.isInstalledInView {
+                    if targetScope !== sourceScope || targetScope.lifecycle.isInstalled {
                         guard await targetScope.waitUntilInstalled(in: self) else { return }
                     }
 

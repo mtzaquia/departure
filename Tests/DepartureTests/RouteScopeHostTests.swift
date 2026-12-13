@@ -8,7 +8,7 @@ import Testing
         engine.routeScopeDidInstallInView(engine.root)
         engine.routeScopeDidLeaveView(engine.root)
         #expect(engine.root.definitions.routeBinding(for: HomeDetailRoute.self) != nil)
-        #expect(!engine.root.isInstalledInView)
+        #expect(!engine.root.lifecycle.isInstalled)
     }
     @Test func hookSourcesComposeAndDetachIndependently() {
         let engine = RouterEngine()
@@ -37,13 +37,13 @@ import Testing
         let scope = RouteScope(id: "root", route: nil)
         let first = UUID(), second = UUID()
         let view = PlatformView()
-        scope.attachHost(view, id: first)
-        scope.attachHost(view, id: second)
-        scope.detachHost(id: first)
-        #expect(scope.hostID == second)
-        #expect(scope.isInstalledInView)
+        scope.lifecycle.attach(view, id: first)
+        scope.lifecycle.attach(view, id: second)
+        scope.lifecycle.detach(id: first)
+        #expect(scope.lifecycle.hostID == second)
+        #expect(scope.lifecycle.isInstalled)
         // Live hooks retain the native ownership gate.
-        #expect(scope.ownership(of: view) == .pending)
+        #expect(scope.lifecycle.ownership(of: view) == .pending)
     }
 
     @Test func canonicalHostEventsCompleteReadinessWaitersOnce() async {
@@ -63,11 +63,11 @@ import Testing
         engine.hostDidDetach(scope, id: first)
         await Task.yield()
         #expect(uninstalled == 0)
-        #expect(scope.isInstalledInView)
+        #expect(scope.lifecycle.isInstalled)
         engine.hostDidDetach(scope, id: replacement)
         engine.hostDidDetach(scope, id: replacement)
         await uninstallation.value
         #expect(uninstalled == 1)
-        #expect(scope.hasEverInstalled)
+        #expect(scope.lifecycle.hasEverInstalled)
     }
 }

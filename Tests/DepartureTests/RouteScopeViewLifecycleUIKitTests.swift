@@ -28,19 +28,19 @@ struct RouteScopeHostUIKitTests {
 
         let scope = RouteScope(id: "root", route: nil)
         // A descendant may update before the branch's own lifecycle bridge installs.
-        #expect(scope.ownership(of: declarationView) == .pending)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .pending)
         let managedID = UUID()
-        scope.attachHost(managedView, id: managedID)
-        #expect(scope.ownership(of: declarationView) == .managed)
+        scope.lifecycle.attach(managedView, id: managedID)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .managed)
 
         let fragmentedController = UIViewController()
         let fragmentedView = UIView()
         fragmentedController.view.addSubview(fragmentedView)
         root.view.addSubview(fragmentedController.view)
-        #expect(scope.ownership(of: fragmentedView) == .managed)
+        #expect(scope.lifecycle.ownership(of: fragmentedView) == .managed)
 
-        scope.detachHost(id: managedID)
-        #expect(scope.ownership(of: declarationView) == .pending)
+        scope.lifecycle.detach(id: managedID)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .pending)
     }
 
     @Test func presentedControllerIsOutsideTheManagedPresentation() {
@@ -53,7 +53,7 @@ struct RouteScopeHostUIKitTests {
         let managedView = UIView()
         root.view.addSubview(managedView)
         let scope = RouteScope(id: "root", route: nil)
-        scope.attachHost(managedView, id: UUID())
+        scope.lifecycle.attach(managedView, id: UUID())
 
         let presented = UIViewController()
         presented.modalPresentationStyle = .fullScreen
@@ -63,7 +63,7 @@ struct RouteScopeHostUIKitTests {
         defer { root.dismiss(animated: false) }
 
         #expect(presented.presentingViewController === root)
-        #expect(scope.ownership(of: declarationView) == .unmanaged)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .unmanaged)
     }
 
     @Test func pageSheetControllerIsOutsideTheManagedPresentation() {
@@ -76,7 +76,7 @@ struct RouteScopeHostUIKitTests {
         let managedView = UIView()
         root.view.addSubview(managedView)
         let scope = RouteScope(id: "root", route: nil)
-        scope.attachHost(managedView, id: UUID())
+        scope.lifecycle.attach(managedView, id: UUID())
 
         let presented = UIViewController()
         presented.modalPresentationStyle = .pageSheet
@@ -86,7 +86,7 @@ struct RouteScopeHostUIKitTests {
         defer { root.dismiss(animated: false) }
 
         #expect(presented.presentingViewController === root)
-        #expect(scope.ownership(of: declarationView) == .unmanaged)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .unmanaged)
     }
 
     @Test func staleTeardownCannotRemoveTheReplacementManagedView() {
@@ -103,11 +103,11 @@ struct RouteScopeHostUIKitTests {
 
         let scope = RouteScope(id: "root", route: nil)
         let firstID = UUID()
-        scope.attachHost(firstView, id: firstID)
-        scope.attachHost(replacementView, id: UUID())
-        scope.detachHost(id: firstID)
+        scope.lifecycle.attach(firstView, id: firstID)
+        scope.lifecycle.attach(replacementView, id: UUID())
+        scope.lifecycle.detach(id: firstID)
 
-        #expect(scope.ownership(of: declarationView) == .managed)
+        #expect(scope.lifecycle.ownership(of: declarationView) == .managed)
     }
 
     @Test func changingTabsDoesNotMakeTheSelectedBranchUnmanaged() {
@@ -127,13 +127,13 @@ struct RouteScopeHostUIKitTests {
         let secondDeclaration = UIView()
         second.view.addSubview(secondDeclaration)
         let scope = RouteScope(id: "root", route: nil)
-        scope.attachHost(managedView, id: UUID())
+        scope.lifecycle.attach(managedView, id: UUID())
 
-        #expect(scope.ownership(of: firstDeclaration) == .managed)
+        #expect(scope.lifecycle.ownership(of: firstDeclaration) == .managed)
         tabs.selectedIndex = 1
-        #expect(scope.ownership(of: secondDeclaration) == .managed)
+        #expect(scope.lifecycle.ownership(of: secondDeclaration) == .managed)
         tabs.selectedIndex = 0
-        #expect(scope.ownership(of: firstDeclaration) == .managed)
+        #expect(scope.lifecycle.ownership(of: firstDeclaration) == .managed)
     }
 
     @Test func pendingAttachmentInstallsWhenTheManagedViewArrives() {
@@ -157,12 +157,12 @@ struct RouteScopeHostUIKitTests {
         #expect(installations == 0)
 
         let firstManagedID = UUID()
-        scope.attachHost(managedView, id: firstManagedID)
+        scope.lifecycle.attach(managedView, id: firstManagedID)
         #expect(installations == 1)
-        scope.detachHost(id: firstManagedID)
+        scope.lifecycle.detach(id: firstManagedID)
         #expect(removals == 0)
         #expect(installations == 2)
-        scope.attachHost(managedView, id: UUID())
+        scope.lifecycle.attach(managedView, id: UUID())
         #expect(installations == 3)
         attachment.detach()
         #expect(removals == 1)
@@ -178,12 +178,12 @@ struct RouteScopeHostUIKitTests {
         do {
             let anchor = UIView()
             controller.view.addSubview(anchor)
-            scope.attachHost(anchor, id: UUID())
-            #expect(scope.isAvailableForPresentation)
+            scope.lifecycle.attach(anchor, id: UUID())
+            #expect(scope.lifecycle.isAvailable)
             anchor.removeFromSuperview()
         }
-        #expect(scope.isInstalledInView)
-        #expect(!scope.isAvailableForPresentation)
+        #expect(scope.lifecycle.isInstalled)
+        #expect(!scope.lifecycle.isAvailable)
     }
 
     @Test func admittedAttachmentRefreshesWhileUnavailableWithoutAdmittingANewSource() {
@@ -197,7 +197,7 @@ struct RouteScopeHostUIKitTests {
         root.view.addSubview(declarationView)
         let scope = RouteScope(id: "root", route: nil)
         let hostID = UUID()
-        scope.attachHost(managedView, id: hostID)
+        scope.lifecycle.attach(managedView, id: hostID)
         let existing = RouteScopeAttachment(kind: .hooks)
         var value = ""
         existing.update(target: scope, view: declarationView,
@@ -205,9 +205,9 @@ struct RouteScopeHostUIKitTests {
         #expect(value == "initial")
         managedView.removeFromSuperview()
         declarationView.removeFromSuperview()
-        scope.hostAvailabilityDidChange(id: hostID)
-        #expect(scope.isInstalledInView)
-        #expect(!scope.isAvailableForPresentation)
+        scope.lifecycle.availabilityDidChange(id: hostID)
+        #expect(scope.lifecycle.isInstalled)
+        #expect(!scope.lifecycle.isAvailable)
         let lifecycleID = UUID()
         existing.handle(.created, id: lifecycleID, target: scope, view: declarationView,
             apply: { _ in value = "initial" }, remove: { _ in })
@@ -235,8 +235,8 @@ struct RouteScopeHostUIKitTests {
         [firstView, secondView, attachmentView].forEach(root.view.addSubview)
         let first = RouteScope(id: "first", route: nil)
         let second = RouteScope(id: "second", route: nil)
-        first.attachHost(firstView, id: UUID())
-        second.attachHost(secondView, id: UUID())
+        first.lifecycle.attach(firstView, id: UUID())
+        second.lifecycle.attach(secondView, id: UUID())
 
         let attachment = RouteScopeAttachment(kind: .hooks)
         var applied: [ObjectIdentifier] = []
@@ -266,8 +266,8 @@ struct RouteScopeHostUIKitTests {
         parent.define(RouteMap { Branches { Branch("first") {}; Branch("second") {} } }.declarations)
         let first = try #require(parent.branchScopes["first"])
         let second = try #require(parent.branchScopes["second"])
-        first.attachHost(hostView, id: UUID())
-        second.attachHost(hostView, id: UUID())
+        first.lifecycle.attach(hostView, id: UUID())
+        second.lifecycle.attach(hostView, id: UUID())
         let attachment = RouteScopeAttachment(kind: .routing)
         let hostID = RouteScopeAttachment.ID()
         let apply: (RouteScope) -> Void = {

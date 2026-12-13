@@ -147,10 +147,10 @@ struct MacOSPresentationTests {
         window.contentView = NSHostingView(rootView: host)
         window.orderFront(nil)
         defer { window.close() }
-        try #require(await waitUntil { owner.engine.root.isInstalledInView })
+        try #require(await waitUntil { owner.engine.root.lifecycle.isInstalled })
         await owner.current.present(SettingsRoute())
         let modal = try #require(owner.engine.tree.rootPath.last)
-        try #require(await waitUntil { modal.isInstalledInView && window.attachedSheet != nil })
+        try #require(await waitUntil { modal.lifecycle.isInstalled && window.attachedSheet != nil })
         #expect(await owner.current.unwind(.current))
         #expect(owner.engine.tree.rootPath.isEmpty)
         #expect(window.attachedSheet == nil)
@@ -314,7 +314,7 @@ struct MacOSPresentationTests {
         window.contentView = NSHostingView(rootView: host)
         window.orderFront(nil)
         defer { window.close() }
-        try #require(await waitUntil { router.root.isAvailableForPresentation && router.root.presentationHostID != nil })
+        try #require(await waitUntil { router.root.lifecycle.isAvailable && router.root.presentationHostID != nil })
         let home = try #require(router.root.branchScopes["home"])
         #expect(router.currentRouteScope === home)
         #expect(home.presentationHostID == nil)
