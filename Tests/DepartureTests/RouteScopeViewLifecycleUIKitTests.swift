@@ -269,11 +269,11 @@ struct RouteScopeHostUIKitTests {
         first.attachHost(hostView, id: UUID())
         second.attachHost(hostView, id: UUID())
         let attachment = RouteScopeAttachment(kind: .routing)
-        let hostID = RoutePresentationHostID()
+        let hostID = RouteScopeAttachment.ID()
         let apply: (RouteScope) -> Void = {
-            $0.bindRoutingHost(hostID, automatic: false)
+            $0.setRoutingHost(.explicit, for: hostID)
         }
-        let remove: (RouteScope) -> Void = { $0.unbindRoutingHost(hostID) }
+        let remove: (RouteScope) -> Void = { $0.setRoutingHost(nil, for: hostID) }
         attachment.update(target: first, view: attachmentView, apply: apply, remove: remove)
         attachment.update(target: second, view: nil, apply: apply, remove: remove)
 

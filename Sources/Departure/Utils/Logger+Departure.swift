@@ -291,18 +291,23 @@ extension DepartureLogEvent {
         let owner = match.presentingScope
         let ownerName = owner.route.map { departureDebugName(for: type(of: $0)) }
             ?? (owner.branchID == nil ? "root" : "branch")
-        let host = owner.presentationHostKind
+        let host = switch owner.presentationHost {
+        case .automatic: "automatic"
+        case .explicit: "explicit"
+        case .missing: "missing"
+        case .conflict: "conflict"
+        }
         let style = if case .cover(let transition) = match.declaration.presentationKind {
             "cover.\(transition)"
         } else {
             String(describing: match.declaration.presentationKind)
         }
         var message = "appended \(route.departureDebugDescription) to path"
-            + " | style=\(style) owner=\(ownerName) host=\(host.rawValue)"
+            + " | style=\(style) owner=\(ownerName) host=\(host)"
             + "\n  path: \(path)"
         if match.declaration.presentationKind == .push,
            owner.routePresentation?.declaredStyle.isModal == true,
-           host == .automatic {
+           case .automatic = owner.presentationHost {
             message += "\n  hint: \(ownerName) has no explicit routing host."
                 + " If its RouteDestination creates a NavigationStack, add `.routing()`"
                 + " to the root content inside that stack."

@@ -22,10 +22,6 @@
 
 import Foundation
 
-struct RoutePresentationHostID: Hashable, Sendable {
-    private let value = UUID()
-}
-
 /// One route occurrence in a map, with presentation metadata and child definitions.
 ///
 /// A declaration can describe a route type without supplying a destination builder.

@@ -12,7 +12,7 @@ final class GlobalRoutesTests: XCTestCase {
         tap("2fa", app)
         assertEnvironment(app)
         tap("done", app)
-        XCTAssertEqual(app.staticTexts["sample.globals.location"].label, "App detail")
+        assertAppDetail(app)
     }
 
     func testFadeGlobalUsesItsCapturedDismissal() {
@@ -70,7 +70,7 @@ final class GlobalRoutesTests: XCTestCase {
         tap("covered-request", app)
         XCTAssertTrue(app.buttons["sample.globals.back"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["sample.globals.passcode"].exists)
-        XCTAssertEqual(app.staticTexts["sample.globals.location"].label, "App detail")
+        assertAppDetail(app)
     }
 
     func testLockPreservesAppTextAndGlobalAuthenticationInput() {
@@ -97,6 +97,14 @@ final class GlobalRoutesTests: XCTestCase {
         app.launch()
         addTeardownBlock { app.terminate() }
         return app
+    }
+
+    private func assertAppDetail(_ app: XCUIApplication) {
+        // iOS 17 can expose both screens during a push. Verify the visible detail.
+        let detail = app.staticTexts["sample.globals.location.detail"]
+        let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: detail)
+        wait(for: [visible], timeout: 5)
+        XCTAssertEqual(detail.label, "App detail")
     }
 
     private func assertPasscode(_ app: XCUIApplication) {

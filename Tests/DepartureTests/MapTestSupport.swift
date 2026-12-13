@@ -27,10 +27,10 @@ import SwiftUI
 // without requiring a mounted platform view.
 @MainActor
 extension RouteScope {
-    static let testSelectionOwner = RoutePresentationHostID()
+    static let testSelectionOwner = RouteScopeAttachment.ID()
 
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection) {
-        bindRoutingHost(Self.testSelectionOwner, automatic: false, selection: selection)
+        setRoutingHost(.branch(selection), for: Self.testSelectionOwner)
         if activeBranch != nil { setActiveBranch(selection.value(), writesBinding: false) }
     }
 
@@ -54,7 +54,7 @@ extension RouteScope {
         return true
     }
     @discardableResult
-    func attachTestBranch(_ scope: RouteScope, for branch: AnyHashable, presentationHostID: RoutePresentationHostID? = nil) -> Bool {
+    func attachTestBranch(_ scope: RouteScope, for branch: AnyHashable, presentationHostID: RouteScopeAttachment.ID? = nil) -> Bool {
         let didChange = branchScopes[branch] !== scope
         if didChange, let compiled = branchScopes[branch] {
             // These legacy scenarios supply an explicit branch map in place of
@@ -70,7 +70,7 @@ extension RouteScope {
             }
         }
         setBranch(scope, for: branch)
-        if let presentationHostID { scope.bindRoutingHost(presentationHostID, automatic: false) }
+        if let presentationHostID { scope.setRoutingHost(.explicit, for: presentationHostID) }
         return didChange
     }
     func detachTestBranch(_ scope: RouteScope, for branch: AnyHashable) {
@@ -89,7 +89,7 @@ extension RouterEngine {
     }
 
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection, in scope: RouteScope) {
-        scope.bindRoutingHost(RouteScope.testSelectionOwner, automatic: false, selection: selection)
+        scope.setRoutingHost(.branch(selection), for: RouteScope.testSelectionOwner)
         synchronizeBranchSelection(ownedBy: RouteScope.testSelectionOwner, in: scope)
     }
     func routeScopeDidInstallInView(_ scope: RouteScope) { hostDidAttach(scope, view: nil, id: UUID()) }

@@ -26,6 +26,8 @@ struct SplitBranchesView: View {
                     .routing(NavigationSplitViewColumn.detail)
             }
         }
+        // Keep all three columns interactive when the sidebar is visible on iPad.
+        .navigationSplitViewStyle(.balanced)
         .routing(branch: $column)
     }
 }

@@ -57,7 +57,7 @@ struct IOS17NavigationStackPushWorkaroundTests {
 
     @Test func installedPushDismissalWaitsForViewExitBeforeTrimmingPath() async throws {
         let router = makeRouterWithWorkaround()
-        let presentationHostID = RoutePresentationHostID()
+        let presentationHostID = RouteScopeAttachment.ID()
 
         installPushDeclaration(in: router, hostedBy: presentationHostID)
         await router.requestRoute(HomeDetailRoute())
@@ -322,10 +322,10 @@ struct IOS17NavigationStackPushWorkaroundTests {
 
     private func installPushDeclaration(
         in router: RouterEngine,
-        hostedBy presentationHostID: RoutePresentationHostID? = nil
+        hostedBy presentationHostID: RouteScopeAttachment.ID? = nil
     ) {
         if let presentationHostID {
-            router.root.bindRoutingHost(presentationHostID, automatic: false)
+            router.root.setRoutingHost(.explicit, for: presentationHostID)
         }
         let declarations = testDeclaration(testDestination(HomeDetailRoute.self), presentation: .init(style: .push))._routeDeclarations
         router.root.defineTestMap(

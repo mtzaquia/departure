@@ -33,7 +33,7 @@ extension View {
     /// no push exists, so scopes that never push don't require a surrounding `NavigationStack`.
     func routePresentationStyleModifiers(
         for styles: Set<RoutePresentationKind>,
-        hostedBy presentationHostID: RoutePresentationHostID,
+        hostedBy presentationHostID: RouteScopeAttachment.ID,
         pushHostIdentity: Bool = true
     ) -> some View {
         self

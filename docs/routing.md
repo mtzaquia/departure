@@ -125,7 +125,13 @@ Use the same placement in a sheet or cover destination, including stacks that bi
 
 A pushed destination already inside its parent's stack can declare push children without calling `.routing()`: its automatic host uses the surrounding stack. `NavigationStack { WithRouter(routes: appRoutes) { RootView() } }` also uses the surrounding stack. Sheet and cover destinations without push children do not need a stack.
 
-One explicit host takes precedence over the automatic host; removing it restores automatic hosting when that host is inside a stack. Two explicit hosts in the same scope still report a conflict and disable presentation until one remains. Branches keep their own hosts through `.routing(branchValue)` and selection through `.routing(branch: $selection)`; see [Branches](branches.md).
+The map decides which scope owns a destination. A **host** is the place where SwiftUI displays it. If SwiftUI replaces the host, the existing visit keeps its identity. A dismissal from the old host cannot close the visit on its replacement.
+
+- Use `.routing()` to give a scope an explicit host. It takes precedence over the automatic host. When it leaves, the automatic host can take over again.
+- Use `.routing(branch: $selection)` on a branch container. This supplies an explicit host and connects the selection binding. Put `.routing(branchValue)` on each branch’s content to enter its own scope. See [Branches](branches.md).
+- Keep one explicit host per scope. If two compete, Departure reports the conflict and disables presentation until one remains. A plain `.routing()` never takes ownership of a selection binding.
+
+If you request a push before the automatic host joins its stack, Departure can display the pending push when the stack appears. You do not need to retry. Stack placement only affects pushes.
 
 ## Use destination context
 

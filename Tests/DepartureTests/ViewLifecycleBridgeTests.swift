@@ -82,7 +82,7 @@ struct ViewLifecycleBridgeTests {
         let engine = RouterEngine()
         let attachment = RouteScopeAttachment(kind: .routing)
         let delivery = ViewLifecycleTeardownDelivery()
-        let hostID = RoutePresentationHostID()
+        let hostID = RouteScopeAttachment.ID()
         let old = ViewLifecycleBridge.LifecycleView(onIdentifiedEvent: { _, _ in })
         let next = ViewLifecycleBridge.LifecycleView(onIdentifiedEvent: { _, _ in })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
@@ -91,8 +91,8 @@ struct ViewLifecycleBridgeTests {
         engine.hostDidAttach(engine.root, view: old, id: old.id)
         let handler: @MainActor (ViewLifecycleBridge.LifecycleView?, UUID, ViewLifecycleBridge.Event) -> Void = { view, id, event in
             attachment.handle(event, id: id, target: engine.root, view: view,
-                apply: { $0.bindRoutingHost(hostID, automatic: false) },
-                remove: { $0.unbindRoutingHost(hostID) })
+                apply: { $0.setRoutingHost(.explicit, for: hostID) },
+                remove: { $0.setRoutingHost(nil, for: hostID) })
         }
         delivery.deliver(.installedInWindow(isInitial: true), for: old, handler: handler)
         #expect(engine.root.presentationHostID == hostID)

@@ -129,6 +129,6 @@ extension RouterEngine {
         }
         var presentationPath: RoutePath { presentingScope.path }
         var declaringPath: RoutePath { declaringScope.path }
-        var presentationHostID: RoutePresentationHostID? { presentingScope.presentationHostID }
+        var presentationHostID: RouteScopeAttachment.ID? { presentingScope.presentationHostID }
     }
 }

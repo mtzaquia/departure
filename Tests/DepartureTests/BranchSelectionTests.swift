@@ -7,7 +7,7 @@ import Testing
     func duplicateOwnersDisableSelectionUntilOneRemains(removeFirst: Bool) async throws {
         let engine = fixture()
         let first = Selection("first"), second = Selection("second")
-        let firstOwner = RoutePresentationHostID(), secondOwner = RoutePresentationHostID()
+        let firstOwner = RouteScopeAttachment.ID(), secondOwner = RouteScopeAttachment.ID()
         bind(first, owner: firstOwner, in: engine)
         bind(second, owner: secondOwner, in: engine)
         #expect(engine.root.hasConflictingBranchSelection)
@@ -24,7 +24,7 @@ import Testing
         second.value = "second"
         engine.synchronizeBranchSelection(ownedBy: secondOwner, in: engine.root)
         #expect(second.value == "first")
-        engine.root.unbindRoutingHost(removeFirst ? firstOwner : secondOwner)
+        engine.root.setRoutingHost(nil, for: removeFirst ? firstOwner : secondOwner)
         #expect(!engine.root.hasConflictingBranchSelection)
         await router.branch("second").present(Second())
         #expect(engine.root.branchScopes["second"]?.path.last?.route is Second)
@@ -34,7 +34,7 @@ import Testing
 
     @Test func refreshingOneOwnerReplacesItsCallbackWithoutCreatingAConflict() async {
         let engine = fixture()
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let original = Selection("second"), refreshed = Selection("second")
         bind(original, owner: owner, in: engine)
         bind(refreshed, owner: owner, in: engine)
@@ -47,9 +47,9 @@ import Testing
     @Test func plainRoutingHostsDoNotCompeteForSelectionOwnership() async {
         let engine = fixture()
         let selection = Selection("first")
-        bind(selection, owner: RoutePresentationHostID(), in: engine)
-        engine.root.bindRoutingHost(RoutePresentationHostID(), automatic: true)
-        engine.root.bindRoutingHost(RoutePresentationHostID(), automatic: false)
+        bind(selection, owner: RouteScopeAttachment.ID(), in: engine)
+        engine.root.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
+        engine.root.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
         #expect(!engine.root.hasConflictingBranchSelection)
         await Router(engine: engine, scope: engine.root).branch("second").present(Second())
         #expect(selection.value == "second")
@@ -58,9 +58,9 @@ import Testing
     @Test func detachingSelectionOwnerRetainsModelSelectionAndReleasesItsCallback() async {
         let engine = fixture()
         let selection = Selection("first")
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         bind(selection, owner: owner, in: engine)
-        engine.root.unbindRoutingHost(owner)
+        engine.root.setRoutingHost(nil, for: owner)
         await Router(engine: engine, scope: engine.root).branch("second").present(Second())
         #expect(engine.root.activeBranch == AnyHashable("second"))
         #expect(selection.value == "first")
@@ -70,9 +70,8 @@ import Testing
     @Test func mismatchedBindingRejectsActivationWithoutChangingThePath() async {
         let engine = fixture()
         var selection = 0
-        let owner = RoutePresentationHostID()
-        engine.root.bindRoutingHost(owner, automatic: false,
-            selection: AnyRouteBranchSelection(Binding(get: { selection }, set: { selection = $0 })))
+        let owner = RouteScopeAttachment.ID()
+        engine.root.setRoutingHost(.branch(AnyRouteBranchSelection(Binding(get: { selection }, set: { selection = $0 }))), for: owner)
         engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
         await Router(engine: engine, scope: engine.root).branch("second").present(Second())
         #expect(selection == 0)
@@ -97,9 +96,9 @@ import Testing
         await engine.present(LoginRoute())
         let outgoing = try #require(engine.tree.rootPath.last)
         let selection = Selection("first"), duplicate = Selection("first")
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         bind(selection, owner: owner, in: engine, scope: outgoing)
-        bind(duplicate, owner: RoutePresentationHostID(), in: engine, scope: outgoing)
+        bind(duplicate, owner: RouteScopeAttachment.ID(), in: engine, scope: outgoing)
         #expect(await engine.resetToRoot())
         selection.value = "second"
         duplicate.value = "second"
@@ -117,7 +116,7 @@ import Testing
         let router = Router(engine: engine, scope: engine.root)
         let home = try #require(engine.root.branchScopes["first"])
         let wallet = try #require(engine.root.branchScopes["second"])
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let selection = Selection("first")
         bind(selection, owner: owner, in: engine)
 
@@ -168,7 +167,7 @@ import Testing
         let router = Router(engine: engine, scope: engine.root)
         let home = try #require(engine.root.branchScopes["first"])
         let wallet = try #require(engine.root.branchScopes["second"])
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let selection = Selection("first")
         bind(selection, owner: owner, in: engine)
         if fromDetail { await router.branch("first").present(First()) }
@@ -217,7 +216,7 @@ import Testing
         let router = Router(engine: engine, scope: engine.root)
         let home = try #require(engine.root.branchScopes["first"])
         let wallet = try #require(engine.root.branchScopes["second"])
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let selection = Selection("first")
         bind(selection, owner: owner, in: engine)
         await router.present(First())
@@ -255,7 +254,7 @@ import Testing
         let router = Router(engine: engine, scope: engine.root)
         let home = try #require(engine.root.branchScopes["first"])
         let wallet = try #require(engine.root.branchScopes["second"])
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let selection = Selection("first")
         bind(selection, owner: owner, in: engine)
         await router.branch("first").present(LoginRoute())
@@ -309,7 +308,7 @@ import Testing
     func selectionRetainsAModalWhenItsPresenterStillParticipates(concurrent: Bool) async throws {
         let engine = modalFixture(concurrent: concurrent)
         let router = Router(engine: engine, scope: engine.root)
-        let owner = RoutePresentationHostID()
+        let owner = RouteScopeAttachment.ID()
         let selection = Selection("first")
         bind(selection, owner: owner, in: engine)
         if concurrent { await router.branch("first").present(LoginRoute()) }
@@ -357,10 +356,9 @@ import Testing
         })
     }
 
-    private func bind(_ selection: Selection, owner: RoutePresentationHostID, in engine: RouterEngine, scope: RouteScope? = nil) {
+    private func bind(_ selection: Selection, owner: RouteScopeAttachment.ID, in engine: RouterEngine, scope: RouteScope? = nil) {
         let scope = scope ?? engine.root
-        scope.bindRoutingHost(owner, automatic: false,
-            selection: AnyRouteBranchSelection(Binding(get: { selection.value }, set: { selection.value = $0 })))
+        scope.setRoutingHost(.branch(AnyRouteBranchSelection(Binding(get: { selection.value }, set: { selection.value = $0 }))), for: owner)
         engine.synchronizeBranchSelection(ownedBy: owner, in: scope)
     }
 }

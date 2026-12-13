@@ -40,33 +40,32 @@ public extension View {
     /// Use exactly one selection binding per container. Its `Branch` values must
     /// be representable by the binding's selection type.
     func routing<Selection: Hashable & Sendable>(branch selection: Binding<Selection>) -> some View {
-        modifier(RoutingModifier(selection: AnyRouteBranchSelection(selection)))
+        modifier(RoutingModifier(host: .branch(AnyRouteBranchSelection(selection))))
     }
 }
 
 extension View {
     func routingAutomatically(nativePresentation: NativePresentationLifetime? = nil) -> some View {
-        modifier(RoutingModifier(automatic: true, nativePresentation: nativePresentation))
+        modifier(RoutingModifier(host: .automatic, nativePresentation: nativePresentation))
     }
 }
 
 private struct RoutingModifier: ViewModifier {
     @RouterEnvironment private var router
     @Environment(\.routeScope) private var scope
-    var automatic = false
-    var selection: AnyRouteBranchSelection?
+    var host: RoutingHost = .explicit
     weak var nativePresentation: NativePresentationLifetime?
-    @State private var hostID = RoutePresentationHostID()
     @State private var attachment = RouteScopeAttachment(kind: .routing)
     @State private var automaticPushHost = AutomaticPushHost()
 
     func body(content: Content) -> some View {
+        let hostID = attachment.id
         let pushHostIdentity = scope?.branchID.map {
             router.ios17NavigationStackPushWorkaround?.pushHostIdentity(for: $0, in: scope?.parent, router: router) ?? true
         } ?? true
         let styles = scope?.presentationStyles(hostedBy: hostID,
             automaticPushIsReady: automaticPushHost.placement == .insideStack) ?? []
-        let unhostedPush = automatic && automaticPushHost.placement == .outsideStack
+        let unhostedPush = host.isAutomatic && automaticPushHost.placement == .outsideStack
             ? scope.flatMap { router.routePresentation(from: $0, matching: .push, hostedBy: hostID) } : nil
         content
             .modifier(ReplacePresentationStyleModifier(presentationHostID: hostID, isEnabled: styles.contains(.replace)))
@@ -75,8 +74,8 @@ private struct RoutingModifier: ViewModifier {
                     .routePresentationStyleModifiers(for: styles, hostedBy: hostID, pushHostIdentity: pushHostIdentity)
             }
             .onLifecycleEvent { view, id, event in
-                if automatic { automaticPushHost.handle(event, id: id, view: view) }
-                if automatic, let scope {
+                if host.isAutomatic { automaticPushHost.handle(event, id: id, view: view) }
+                if host.isAutomatic, let scope {
                     // Keep the shared anchor at the outer routing boundary: modal creation
                     // must not wait for nested navigation backgrounds to materialize.
                     router.handleHostEvent(event, scope: scope, view: view, id: id)
@@ -84,14 +83,14 @@ private struct RoutingModifier: ViewModifier {
                 }
                 attachment.handle(event, id: id, target: scope, view: view,
                     apply: { scope in
-                        scope.bindRoutingHost(hostID, automatic: automatic, selection: selection)
+                        scope.setRoutingHost(host, for: hostID)
                         reconcileSelection(in: scope)
                     }, remove: { scope in
-                        scope.unbindRoutingHost(hostID)
+                        scope.setRoutingHost(nil, for: hostID)
                         reconcileSelection(in: scope, restoring: true)
                     })
             }
-            .onChange(of: selection?.value(), initial: true) { _, _ in
+            .onChange(of: host.selection?.value(), initial: true) { _, _ in
                 guard let scope else { return }
                 reconcileSelection(in: scope, deferred: false)
             }
@@ -102,8 +101,8 @@ private struct RoutingModifier: ViewModifier {
     }
 
     private func reconcileSelection(in scope: RouteScope, restoring: Bool = false, deferred: Bool = true) {
-        guard selection != nil, scope.needsBranchSelectionSynchronization else { return }
-        let router = router, owner = hostID
+        guard host.selection != nil, scope.needsBranchSelectionSynchronization else { return }
+        let router = router, owner = attachment.id
         if !deferred {
             router.synchronizeBranchSelection(ownedBy: owner, in: scope, restoring: restoring)
             return

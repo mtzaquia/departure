@@ -249,8 +249,7 @@ struct ConcurrentResolutionProbeTests {
             }
         })
         if contender == .invalidSelection {
-            engine.root.bindRoutingHost(RoutePresentationHostID(), automatic: false,
-                selection: AnyRouteBranchSelection(Binding.constant(0)))
+            engine.root.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant(0))), for: RouteScopeAttachment.ID())
         }
         let origin = RouteRequestOrigin(scope: engine.root)
         await engine.present(SettingsRoute())

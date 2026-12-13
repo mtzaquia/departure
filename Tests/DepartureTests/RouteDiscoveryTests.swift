@@ -22,7 +22,7 @@ struct RouteDiscoveryTests {
         if mounted {
             for scope in [engine.root, home] {
                 engine.hostDidAttach(scope, view: nil, id: UUID())
-                scope.bindRoutingHost(RoutePresentationHostID(), automatic: true)
+                scope.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
             }
         }
         await root.present(Editor())

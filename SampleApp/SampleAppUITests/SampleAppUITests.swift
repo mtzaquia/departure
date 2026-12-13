@@ -401,7 +401,9 @@ final class SampleAppUITests: XCTestCase {
 
         tap(A11y.authenticationPresentTopLevelSheetButton)
         assertExists(A11y.topLevelSheetText)
-        assertLabel(A11y.topLevelSheetPresentationSource, contains: "authentication settings scope")
+        // The pushed screen owns this sheet. With globals enabled the tab
+        // container hosts it, so the sheet inherits the container's environment.
+        assertLabel(A11y.topLevelSheetPresentationSource, contains: "top-level branched scope")
 
         tap(A11y.topLevelSheetDismissButton)
         assertGone(A11y.topLevelSheetText)
@@ -411,7 +413,7 @@ final class SampleAppUITests: XCTestCase {
 
         tap(A11y.authenticationPresentTopLevelSheetButton)
         assertExists(A11y.topLevelSheetText)
-        assertLabel(A11y.topLevelSheetPresentationSource, contains: "authentication settings scope")
+        assertLabel(A11y.topLevelSheetPresentationSource, contains: "top-level branched scope")
 
         tap(A11y.topLevelSheetPresentCoverButton)
         assertExists(A11y.topLevelCoverText)

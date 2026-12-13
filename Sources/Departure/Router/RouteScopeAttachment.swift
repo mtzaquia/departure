@@ -32,14 +32,19 @@ final class RouteScopeAttachment {
         case routing = ".routing"
     }
 
-    let id = AnyHashable(UUID())
+    // Stable across native bridge replacement for the lifetime of the modifier.
+    struct ID: Hashable, Sendable { private let value = UUID() }
+    let id = ID()
     private let kind: Kind
     private weak var view: PlatformView?
     private var lifecycleID: UUID?
-    private var target: RouteScope?
-    private var installed: RouteScope?
-    private var apply: ((RouteScope) -> Void)?
-    private var remove: ((RouteScope) -> Void)?
+    private struct Registration {
+        let scope: RouteScope
+        let apply: (RouteScope) -> Void
+        let remove: (RouteScope) -> Void
+        var installed: Bool
+    }
+    private var registration: Registration?
     private var warnedScopes = Set<ObjectIdentifier>()
 
     init(kind: Kind) {
@@ -53,15 +58,14 @@ final class RouteScopeAttachment {
         remove: @escaping (RouteScope) -> Void
     ) {
         let currentView = view ?? self.view
-        if self.target !== target {
+        if registration?.scope !== target {
             detach()
-            self.target = target
             target?.observe(self)
         }
 
         self.view = currentView
-        self.apply = apply
-        self.remove = remove
+        guard let target else { return }
+        registration = Registration(scope: target, apply: apply, remove: remove, installed: registration?.installed ?? false)
         reconcile()
     }
 
@@ -72,11 +76,8 @@ final class RouteScopeAttachment {
             // The modifier still owns its registration when SwiftUI recreates an off-window
             // bridge. Creation replaces its identity without admitting a new native host.
             lifecycleID = id
-        case .installedInWindow:
-            update(target: target, view: view, apply: apply, remove: remove)
-            lifecycleID = id
-        case .updated:
-            guard lifecycleID == id else { return }
+        case .installedInWindow, .updated:
+            if case .updated = event, lifecycleID != id { return }
             update(target: target, view: view, apply: apply, remove: remove)
             lifecycleID = id
         case .ended:
@@ -87,37 +88,34 @@ final class RouteScopeAttachment {
 
     func detach() {
         lifecycleID = nil
-        if let installed {
-            remove?(installed)
-        }
-        installed = nil
-        target?.stopObserving(self)
-        target = nil
+        uninstall()
+        registration?.scope.stopObserving(self)
+        registration = nil
         view = nil
-        apply = nil
-        remove = nil
+    }
+
+    private func uninstall() {
+        guard let registration, registration.installed else { return }
+        self.registration?.installed = false
+        registration.remove(registration.scope)
     }
 
     func reconcile() {
-        guard let target, let view else {
-            return
-        }
+        guard let registration, let view else { return }
+        let target = registration.scope
 
         switch target.ownership(of: view) {
         case .pending:
             // Refresh only an exact attachment already admitted by the ownership gate.
             // Window loss prevents new admission, but does not freeze captured consumer data.
-            if installed === target { apply?(target) }
+            if registration.installed { registration.apply(target) }
 
         case .managed:
-            installed = target
-            apply?(target)
+            self.registration?.installed = true
+            registration.apply(target)
 
         case .unmanaged:
-            if let installed {
-                remove?(installed)
-                self.installed = nil
-            }
+            uninstall()
             let scopeID = ObjectIdentifier(target)
             if warnedScopes.insert(scopeID).inserted {
                 log.departureWarning(

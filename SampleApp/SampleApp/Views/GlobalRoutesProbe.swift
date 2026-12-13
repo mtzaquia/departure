@@ -93,7 +93,7 @@ private struct GlobalLabHome: View {
             Section {
                 Text("One GlobalMap supplies 2FA and passcode from either screen. Consumers own navigation and dismissal rules.")
                 Text(detail ? "App detail" : "App root")
-                    .accessibilityIdentifier("sample.globals.location")
+                    .accessibilityIdentifier(detail ? "sample.globals.location.detail" : "sample.globals.location.root")
                 TextField("Retained app note", text: $note)
                     .accessibilityIdentifier("sample.globals.note")
             }

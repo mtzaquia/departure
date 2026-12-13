@@ -40,7 +40,7 @@ extension RouterEngine {
     }
 
     func routePresentationBinding(from scope: RouteScope?, matching style: RoutePresentationKind,
-                                  hostedBy host: RoutePresentationHostID? = nil) -> Binding<PresentedRoute?> {
+                                  hostedBy host: RouteScopeAttachment.ID? = nil) -> Binding<PresentedRoute?> {
         let scope = scope ?? root
         // Establish observation before the binding closures are evaluated by SwiftUI.
         _ = tree.routePath(containing: scope)?.scopes
@@ -57,7 +57,7 @@ extension RouterEngine {
     }
 
     func routePresentation(from host: RouteScope, matching style: RoutePresentationKind,
-                           hostedBy hostID: RoutePresentationHostID? = nil) -> PresentedRoute? {
+                           hostedBy hostID: RouteScopeAttachment.ID? = nil) -> PresentedRoute? {
         guard !host.hasConflictingPresentationHosts, !isRehostingPresentation(in: host),
               hostID == nil || host.presentationHostID == hostID else { return nil }
         if host.belongs(to: tree) {
@@ -86,7 +86,7 @@ extension RouterEngine {
         }
     }
 
-    func pushPresentationDismissalDisablesAnimations(from scope: RouteScope?, hostedBy hostID: RoutePresentationHostID? = nil) -> Bool {
+    func pushPresentationDismissalDisablesAnimations(from scope: RouteScope?, hostedBy hostID: RouteScopeAttachment.ID? = nil) -> Bool {
         let scope = scope ?? root
         guard hostID == nil || scope.presentationHostID == hostID else { return false }
         return outgoingPresentation(for: PresentationKey(scope, .push))?.disablesAnimation == true

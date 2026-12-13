@@ -25,13 +25,51 @@ import Testing
 @testable import Departure
 
 @MainActor @Suite struct PresentationHostOwnershipTests {
+    @Test func onlyTheWinningRegistrationInvalidatesPresentation() {
+        let scope = RouteScope(id: "root", route: nil)
+        let owner = RouteScopeAttachment.ID(), fallback = RouteScopeAttachment.ID()
+        scope.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant(1))), for: owner)
+        let changes = HostChanges()
+        withObservationTracking {
+            #expect(scope.presentationHostID == owner)
+        } onChange: {
+            MainActor.assumeIsolated { changes.count += 1 }
+        }
+
+        scope.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant(2))), for: owner)
+        scope.setRoutingHost(.automatic, for: fallback)
+        #expect(scope.branchSelection?.value() == AnyHashable(2))
+        #expect(changes.count == 0)
+        scope.setRoutingHost(nil, for: owner)
+        #expect(changes.count == 1)
+        #expect(scope.presentationHostID == fallback)
+        #expect(scope.branchSelection == nil)
+    }
+
+    @Test func changingHostRoleRefreshesPushReadinessEvenWithTheSameID() {
+        let scope = RouterEngine(routes: RootRouteMap { testPush(testDestination(NumberedRoute.self)) }).root
+        let id = RouteScopeAttachment.ID()
+        scope.setRoutingHost(.automatic, for: id)
+        let changes = HostChanges()
+        withObservationTracking {
+            #expect(scope.presentationStyles(hostedBy: id, automaticPushIsReady: false).isEmpty)
+        } onChange: {
+            MainActor.assumeIsolated { changes.count += 1 }
+        }
+        scope.setRoutingHost(.explicit, for: id)
+        #expect(changes.count == 1)
+        #expect(scope.presentationStyles(hostedBy: id, automaticPushIsReady: false) == [.push])
+    }
+
+    @MainActor private final class HostChanges { var count = 0 }
+
     @Test func automaticPushWaitsForStackPlacementWithoutDisablingOtherStyles() {
         let engine = RouterEngine(routes: RootRouteMap {
             testPush(testDestination(NumberedRoute.self))
             testSheet(testDestination(SettingsRoute.self))
         })
-        let host = RoutePresentationHostID()
-        engine.root.bindRoutingHost(host, automatic: true)
+        let host = RouteScopeAttachment.ID()
+        engine.root.setRoutingHost(.automatic, for: host)
         #expect(engine.root.presentationStyles(hostedBy: host, automaticPushIsReady: false) == [.sheet])
         #expect(engine.root.presentationStyles(hostedBy: host, automaticPushIsReady: true) == [.push, .sheet])
         #expect(engine.root.presentationHostID == host)
@@ -39,32 +77,32 @@ import Testing
 
     @Test func explicitHostDoesNotWaitForAutomaticStackPlacement() {
         let engine = RouterEngine(routes: RootRouteMap { testPush(testDestination(NumberedRoute.self)) })
-        let automatic = RoutePresentationHostID(), explicit = RoutePresentationHostID()
+        let automatic = RouteScopeAttachment.ID(), explicit = RouteScopeAttachment.ID()
         let scope = engine.root
-        scope.bindRoutingHost(automatic, automatic: true)
-        scope.bindRoutingHost(explicit, automatic: false)
+        scope.setRoutingHost(.automatic, for: automatic)
+        scope.setRoutingHost(.explicit, for: explicit)
         #expect(scope.presentationStyles(hostedBy: explicit, automaticPushIsReady: false) == [.push])
         #expect(scope.presentationStyles(hostedBy: automatic, automaticPushIsReady: true).isEmpty)
-        scope.unbindRoutingHost(explicit)
+        scope.setRoutingHost(nil, for: explicit)
         #expect(scope.presentationStyles(hostedBy: automatic, automaticPushIsReady: true) == [.push])
         #expect(scope.presentationStyles(hostedBy: automatic, automaticPushIsReady: false).isEmpty)
     }
 
     @Test func pendingPushSurvivesHostHandoverAndStaleNilWriteBack() async throws {
         let engine = RouterEngine(routes: RootRouteMap { testPush(testDestination(NumberedRoute.self)) })
-        let automatic = RoutePresentationHostID(), explicit = RoutePresentationHostID()
+        let automatic = RouteScopeAttachment.ID(), explicit = RouteScopeAttachment.ID()
         let scope = engine.root
-        scope.bindRoutingHost(automatic, automatic: true)
+        scope.setRoutingHost(.automatic, for: automatic)
         await engine.present(NumberedRoute(number: 1))
         let pushed = try #require(engine.tree.rootPath.last)
         engine.routeScopeDidInstallInView(pushed)
         let old = engine.routePresentationBinding(from: scope, matching: .push, hostedBy: automatic)
-        scope.bindRoutingHost(explicit, automatic: false)
+        scope.setRoutingHost(.explicit, for: explicit)
         old.wrappedValue = nil
         #expect(engine.tree.rootPath.last === pushed)
         let explicitBinding = engine.routePresentationBinding(from: scope, matching: .push, hostedBy: explicit)
         #expect(explicitBinding.wrappedValue?.scope === pushed)
-        scope.unbindRoutingHost(explicit)
+        scope.setRoutingHost(nil, for: explicit)
         explicitBinding.wrappedValue = nil
         #expect(engine.tree.rootPath.last === pushed)
         #expect(engine.routePresentationBinding(from: scope, matching: .push, hostedBy: automatic).wrappedValue?.scope === pushed)
@@ -73,17 +111,17 @@ import Testing
     @Test(arguments: [false, true])
     func duplicateExplicitHostsDisablePresentationUntilOneRemains(removeFirst: Bool) async {
         let engine = RouterEngine(routes: RootRouteMap { testSheet(testDestination(SettingsRoute.self)) })
-        let first = RoutePresentationHostID(), second = RoutePresentationHostID(), automatic = RoutePresentationHostID()
+        let first = RouteScopeAttachment.ID(), second = RouteScopeAttachment.ID(), automatic = RouteScopeAttachment.ID()
         let scope = engine.root
-        scope.bindRoutingHost(automatic, automatic: true)
-        scope.bindRoutingHost(first, automatic: false)
-        scope.bindRoutingHost(second, automatic: false)
+        scope.setRoutingHost(.automatic, for: automatic)
+        scope.setRoutingHost(.explicit, for: first)
+        scope.setRoutingHost(.explicit, for: second)
         #expect(scope.hasConflictingPresentationHosts)
         #expect(scope.presentationHostID == nil)
         await engine.present(SettingsRoute())
         #expect(engine.tree.rootPath.isEmpty)
         #expect(engine.routePresentationBinding(from: scope, matching: .sheet).wrappedValue == nil)
-        scope.unbindRoutingHost(removeFirst ? first : second)
+        scope.setRoutingHost(nil, for: removeFirst ? first : second)
         #expect(!scope.hasConflictingPresentationHosts)
         #expect(scope.presentationHostID == (removeFirst ? second : first))
         await engine.present(SettingsRoute())
@@ -92,26 +130,26 @@ import Testing
 
     @Test func ambiguousAutomaticHostsRequireAnExplicitOwner() {
         let scope = RouteScope(id: "root", route: nil)
-        let first = RoutePresentationHostID(), second = RoutePresentationHostID(), explicit = RoutePresentationHostID()
-        scope.bindRoutingHost(first, automatic: true)
-        scope.bindRoutingHost(second, automatic: true)
+        let first = RouteScopeAttachment.ID(), second = RouteScopeAttachment.ID(), explicit = RouteScopeAttachment.ID()
+        scope.setRoutingHost(.automatic, for: first)
+        scope.setRoutingHost(.automatic, for: second)
         #expect(scope.hasConflictingPresentationHosts)
         #expect(scope.presentationHostID == nil)
-        scope.bindRoutingHost(explicit, automatic: false)
+        scope.setRoutingHost(.explicit, for: explicit)
         #expect(!scope.hasConflictingPresentationHosts)
         #expect(scope.presentationHostID == explicit)
-        scope.unbindRoutingHost(explicit)
+        scope.setRoutingHost(nil, for: explicit)
         #expect(scope.hasConflictingPresentationHosts)
     }
     @Test func explicitPhysicalHostWinsAndRestoresAutomaticHost() {
         let scope = RouteScope(id: "root", route: nil)
-        let automatic = RoutePresentationHostID(), explicit = RoutePresentationHostID()
-        scope.bindRoutingHost(explicit, automatic: false)
-        scope.bindRoutingHost(automatic, automatic: true)
+        let automatic = RouteScopeAttachment.ID(), explicit = RouteScopeAttachment.ID()
+        scope.setRoutingHost(.explicit, for: explicit)
+        scope.setRoutingHost(.automatic, for: automatic)
         #expect(scope.presentationHostID == explicit)
-        scope.unbindRoutingHost(explicit)
+        scope.setRoutingHost(nil, for: explicit)
         #expect(scope.presentationHostID == automatic)
-        scope.unbindRoutingHost(automatic)
+        scope.setRoutingHost(nil, for: automatic)
         #expect(scope.presentationHostID == nil)
     }
 
@@ -121,8 +159,8 @@ import Testing
         let engine = RouterEngine(routes: RootRouteMap {
             testDeclaration(destination, presentation: .init(style: style))
         })
-        let owner = RoutePresentationHostID(), stranger = RoutePresentationHostID()
-        engine.root.bindRoutingHost(owner, automatic: false)
+        let owner = RouteScopeAttachment.ID(), stranger = RouteScopeAttachment.ID()
+        engine.root.setRoutingHost(.explicit, for: owner)
         await engine.present(NumberedRoute(number: 1))
         let scope = try #require(engine.tree.rootPath.last)
         // An unseen iOS 17 push rejects nil intentionally. Model an actual
@@ -153,8 +191,8 @@ import Testing
             testSheet(testDestination(SettingsRoute.self))
         } } })
         let branch = try #require(engine.root.branchScopes[AppTab.home])
-        let host = RoutePresentationHostID()
-        branch.bindRoutingHost(host, automatic: false)
+        let host = RouteScopeAttachment.ID()
+        branch.setRoutingHost(.explicit, for: host)
         await Router(engine: engine, scope: branch).present(SettingsRoute())
         let scope = try #require(branch.path.last)
         #expect(engine.routePresentationBinding(from: branch, matching: .sheet, hostedBy: host).wrappedValue?.scope === scope)

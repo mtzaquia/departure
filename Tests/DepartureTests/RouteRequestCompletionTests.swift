@@ -167,12 +167,10 @@ struct RouteRequestCompletionTests {
         let inner = try #require(engine.root.branchScopes["second"])
         if duplicateOwners {
             for _ in 0..<2 {
-                inner.bindRoutingHost(RoutePresentationHostID(), automatic: false,
-                    selection: AnyRouteBranchSelection(Binding.constant("inner-first")))
+                inner.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant("inner-first"))), for: RouteScopeAttachment.ID())
             }
         } else {
-            inner.bindRoutingHost(RoutePresentationHostID(), automatic: false,
-                selection: AnyRouteBranchSelection(Binding.constant(0)))
+            inner.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant(0))), for: RouteScopeAttachment.ID())
         }
         await Router(engine: engine, scope: engine.root).branch("second").branch("inner-second").present(SettingsRoute())
         #expect(engine.root.activeBranch == AnyHashable("first"))
@@ -204,8 +202,7 @@ struct RouteRequestCompletionTests {
         let source = try #require(branch.path.last)
         #expect(await engine.activateBranch("first", in: engine.root))
         for _ in 0..<2 {
-            inner.bindRoutingHost(RoutePresentationHostID(), automatic: false,
-                selection: AnyRouteBranchSelection(Binding.constant("inner-second")))
+            inner.setRoutingHost(.branch(AnyRouteBranchSelection(Binding.constant("inner-second"))), for: RouteScopeAttachment.ID())
         }
         await Router(engine: engine, scope: source).present(SettingsRoute())
         #expect(engine.root.activeBranch == AnyHashable("first"))

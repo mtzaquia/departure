@@ -96,7 +96,7 @@ struct ReplaceTests {
         let fixture = ReplaceFixture()
         await fixture.router.branch("wallet").present(SelectedRoute(number: 1))
         let old = try #require(fixture.wallet.path.first)
-        let newHostID = RoutePresentationHostID()
+        let newHostID = RouteScopeAttachment.ID()
         fixture.engine.mutateRouteGraph {
             fixture.engine.root.attachTestBranch(fixture.wallet, for: "wallet",
                 presentationHostID: newHostID)
@@ -317,11 +317,11 @@ struct ReplaceTests {
         let fixture = ReplaceFixture()
         await fixture.local(fixture.sidebar).present(SiblingRoute())
         let container = try #require(fixture.sidebar.path.first)
-        let hostID = RoutePresentationHostID()
+        let hostID = RouteScopeAttachment.ID()
         container.defineTestMap(id: nil, selection: nil, definitions: [
             RouteScopeDeclaration(routes: testDeclaration(testDestination(SelectedRoute.self), presentation: .init(style: .replace))._routeDeclarations),
         ])
-        container.bindRoutingHost(hostID, automatic: false)
+        container.setRoutingHost(.explicit, for: hostID)
         await fixture.local(container).present(SelectedRoute(number: 1))
         await fixture.local(container).present(SelectedRoute(number: 2))
         #expect(fixture.sidebar.path.count == 2)
@@ -330,7 +330,7 @@ struct ReplaceTests {
         #expect(fixture.engine.routePresentation(from: container, matching: .replace,
             hostedBy: hostID)?.scope.route as? SelectedRoute == SelectedRoute(number: 2))
         #expect(fixture.engine.routePresentation(from: container, matching: .replace,
-            hostedBy: RoutePresentationHostID()) == nil)
+            hostedBy: RouteScopeAttachment.ID()) == nil)
     }
 
 

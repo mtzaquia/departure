@@ -237,6 +237,7 @@ struct GlobalMapTests {
         await router.present(Outside())
         let detail = try #require(engine.root.path.last)
         let branch = try #require(detail.branchScopes["detail"])
+        engine.routeScopeDidInstallInView(detail)
         await router.present(Lock())
         let lock = engine.currentRouteScope
         let close = engine.unwindRouteAction(from: lock)
@@ -244,6 +245,9 @@ struct GlobalMapTests {
         await engine.present(Help())
         let child = engine.currentRouteScope
 
+        // The pushed view has already left when SwiftUI clears its binding.
+        // iOS 17 ignores a nil write for a push that has never been installed.
+        engine.routeScopeDidLeaveView(detail)
         engine.routePresentationBinding(from: engine.root, matching: .push).wrappedValue = nil
         #expect(!detail.belongs(to: engine.tree))
         #expect(!branch.belongs(to: engine.tree))
@@ -298,9 +302,13 @@ struct GlobalMapTests {
         lifetime.synchronize(engine.routePresentation(from: engine.root, matching: .cover(.fade), hostedBy: rootHost))
         lifetime.didAdmitPresentation(of: ObjectIdentifier(lock))
 
+        // Exercise the other ordering. iOS 17 defers this pop until the view exits.
         pop.wrappedValue = nil
-        try await waitUntil { !detail.belongs(to: engine.tree) }
+        if engine.ios17NavigationStackPushWorkaround != nil {
+            #expect(detail.belongs(to: engine.tree))
+        }
         engine.routeScopeDidLeaveView(detail)
+        try await waitUntil { !detail.belongs(to: engine.tree) }
         try await waitUntil { !engine.isNavigating }
         #expect(popCount == 1)
         #expect(engine.currentRouteScope === lock)
@@ -634,10 +642,10 @@ struct GlobalMapTests {
     }
 
     @discardableResult
-    private func installPresentationHost(_ scope: RouteScope, in engine: RouterEngine) -> RoutePresentationHostID {
-        let id = RoutePresentationHostID()
+    private func installPresentationHost(_ scope: RouteScope, in engine: RouterEngine) -> RouteScopeAttachment.ID {
+        let id = RouteScopeAttachment.ID()
         engine.routeScopeDidInstallInView(scope)
-        scope.bindRoutingHost(id, automatic: true)
+        scope.setRoutingHost(.automatic, for: id)
         return id
     }
 

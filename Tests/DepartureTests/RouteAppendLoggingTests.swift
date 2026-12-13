@@ -41,9 +41,9 @@ import Testing
     @Test(arguments: [RoutePresentation.Style.sheet, .cover(.slide), .cover(.fade)], [false, true])
     func modalPushExplainsItsSelectedHostAndConditionalFix(ownerStyle: RoutePresentation.Style, explicit: Bool) async throws {
         let (engine, owner, match) = try await context(ownerStyle: ownerStyle)
-        owner.bindRoutingHost(RoutePresentationHostID(), automatic: true)
+        owner.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
         if explicit {
-            owner.bindRoutingHost(RoutePresentationHostID(), automatic: false)
+            owner.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
         }
         let route = HomeDetailRoute()
         await Router(engine: engine, scope: owner).present(route)
@@ -69,7 +69,7 @@ import Testing
     @Test(arguments: [RoutePresentation.Style.push, .replace])
     func automaticNonModalOwnersDoNotSuggestAMissingModalHost(ownerStyle: RoutePresentation.Style) async throws {
         let (_, owner, match) = try await context(ownerStyle: ownerStyle)
-        owner.bindRoutingHost(RoutePresentationHostID(), automatic: true)
+        owner.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
         let message = DepartureLogEvent.routeAppended(route: HomeDetailRoute(), path: "path", match: match).message
         #expect(message.contains("style=push owner=SettingsRoute host=automatic"))
         #expect(!message.contains("hint:"))
@@ -78,7 +78,7 @@ import Testing
     @Test(arguments: [RoutePresentation.Style.sheet, .cover(.slide), .cover(.fade), .replace])
     func nonPushAppendsDoNotSuggestAMissingStack(childStyle: RoutePresentation.Style) async throws {
         let (_, owner, match) = try await context(ownerStyle: .sheet, childStyle: childStyle)
-        owner.bindRoutingHost(RoutePresentationHostID(), automatic: true)
+        owner.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
         let message = DepartureLogEvent.routeAppended(route: HomeDetailRoute(), path: "path", match: match).message
         #expect(message.contains("owner=SettingsRoute host=automatic"))
         #expect(!message.contains("hint:"))
@@ -86,7 +86,7 @@ import Testing
 
     @Test func automaticRootPushDoesNotSuggestAMissingModalHost() throws {
         let engine = RouterEngine(routes: RootRouteMap { testPush(testDestination(HomeDetailRoute.self)) })
-        engine.root.bindRoutingHost(RoutePresentationHostID(), automatic: true)
+        engine.root.setRoutingHost(.automatic, for: RouteScopeAttachment.ID())
         let match = try #require(engine.tree.resolvePresentation(of: HomeDetailRoute())?.declaration)
         let event = DepartureLogEvent.routeAppended(route: HomeDetailRoute(), path: "path", match: match)
         #expect(event.message.contains("style=push owner=root host=automatic"))
@@ -95,26 +95,26 @@ import Testing
 
     @Test func hostDiagnosticsFollowSelectionConflictsAndRemoval() async throws {
         let (_, owner, match) = try await context(ownerStyle: .sheet)
-        let automatic = RoutePresentationHostID(), first = RoutePresentationHostID(), second = RoutePresentationHostID()
+        let automatic = RouteScopeAttachment.ID(), first = RouteScopeAttachment.ID(), second = RouteScopeAttachment.ID()
         let event = DepartureLogEvent.routeAppended(route: HomeDetailRoute(), path: "path", match: match)
         #expect(event.message.contains("host=missing"))
         #expect(!event.message.contains("hint:"))
-        owner.bindRoutingHost(automatic, automatic: true)
+        owner.setRoutingHost(.automatic, for: automatic)
         #expect(event.message.contains("host=automatic"))
         #expect(event.message.contains("hint:"))
-        owner.bindRoutingHost(first, automatic: false)
+        owner.setRoutingHost(.explicit, for: first)
         #expect(event.message.contains("host=explicit"))
         #expect(!event.message.contains("hint:"))
-        owner.bindRoutingHost(second, automatic: false)
-        #expect(owner.presentationHostKind == .conflict)
+        owner.setRoutingHost(.explicit, for: second)
+        #expect(owner.presentationHost == .conflict)
         #expect(event.message.contains("host=conflict"))
         #expect(!event.message.contains("hint:"))
-        owner.unbindRoutingHost(second)
+        owner.setRoutingHost(nil, for: second)
         #expect(event.message.contains("host=explicit"))
-        owner.unbindRoutingHost(first)
+        owner.setRoutingHost(nil, for: first)
         #expect(event.message.contains("host=automatic"))
         #expect(event.message.contains("hint:"))
-        owner.unbindRoutingHost(automatic)
+        owner.setRoutingHost(nil, for: automatic)
         #expect(event.message.contains("host=missing"))
         #expect(!event.message.contains("hint:"))
     }

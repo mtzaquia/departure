@@ -24,7 +24,7 @@ import SwiftUI
 
 /// Renders a structural route slot without adding a navigation or modal entry.
 struct ReplacePresentationStyleModifier: ViewModifier {
-    let presentationHostID: RoutePresentationHostID
+    let presentationHostID: RouteScopeAttachment.ID
     let isEnabled: Bool
 
     @RouterEnvironment private var router

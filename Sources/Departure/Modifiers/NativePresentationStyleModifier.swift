@@ -37,7 +37,7 @@ struct NativePresentationStyleModifier: ViewModifier {
     }
 
     let style: Style
-    let presentationHostID: RoutePresentationHostID
+    let presentationHostID: RouteScopeAttachment.ID
     @RouterEnvironment private var router
     @Environment(\.routeScope) private var routeScope
     @Environment(\.routePresentation) private var routePresentation

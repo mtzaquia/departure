@@ -33,7 +33,7 @@ extension RouteScope {
     func attachedPresentationDeclaration(
         presentedBy host: RouteScope,
         matching presentationKind: RoutePresentationKind,
-        hostedBy presentationHostID: RoutePresentationHostID?
+        hostedBy presentationHostID: RouteScopeAttachment.ID?
     ) -> AnyRouteDeclaration? {
         guard
             presentationOrigin === host,
