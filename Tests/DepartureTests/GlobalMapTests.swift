@@ -49,7 +49,7 @@ struct GlobalMapTests {
         let lock = engine.currentRouteScope
         #expect(lock.route is Lock)
         #expect(lock.presentationOrigin === detail)
-        #expect(lock.lane !== detail.lane)
+        #expect(lock.modalRoot !== detail.modalRoot)
         #expect(detail.belongs(to: engine.tree))
         #expect(engine.routePhase(for: lock) == .active)
         #expect(engine.routePhase(for: detail) == .inactive)
@@ -240,13 +240,20 @@ struct GlobalMapTests {
         await router.present(Lock())
         let lock = engine.currentRouteScope
         let close = engine.unwindRouteAction(from: lock)
-        #expect(lock.routePath === branch.path)
+        #expect(lock.path === branch.path)
         await engine.present(Help())
         let child = engine.currentRouteScope
 
         engine.routePresentationBinding(from: engine.root, matching: .push).wrappedValue = nil
         #expect(!detail.belongs(to: engine.tree))
         #expect(!branch.belongs(to: engine.tree))
+        #expect(branch.path.isEmpty)
+        #expect(lock.path === engine.root.path)
+        #expect(child.path === engine.root.path)
+        #expect(lock.previousRouteScope === engine.root)
+        #expect(child.previousRouteScope === lock)
+        #expect(engine.root.modal === lock)
+        #expect(lock.modal === child)
         #expect(engine.root.path.scopes.map(ObjectIdentifier.init) == [lock, child].map(ObjectIdentifier.init))
         #expect(engine.currentRouteScope === child)
         #expect(await close())
@@ -422,6 +429,35 @@ struct GlobalMapTests {
         #expect(owner.engine.currentRouteScope.route is SecondFactor)
     }
 
+    @Test(arguments: [false, true])
+    func localSheetBelongsToThePushedScopeEvenWhenItsHostChanges(hasGlobals: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Sheet(AppModal.self)
+            Branches {
+                Branch("home") { Push(AppDetail.self) { Sheet(AppModal.self) } }
+            }
+            if hasGlobals { GlobalMap { Sheet(SecondFactor.self) } }
+        } destinations: {
+            RouteDestination(AppModal.self) { _, _ in EmptyView() }
+            RouteDestination(AppDetail.self) { _, _ in EmptyView() }
+            RouteDestination(SecondFactor.self) { _, _ in EmptyView() }
+        })
+        let home = try #require(engine.root.branchScopes["home"])
+        installPresentationHost(engine.root, in: engine)
+        installPresentationHost(home, in: engine)
+        await engine.present(AppDetail())
+        let detail = try #require(home.continuation)
+        installPresentationHost(detail, in: engine)
+
+        await engine.present(AppModal())
+        let sheet = try #require(detail.continuation)
+        #expect(sheet.presentationOrigin === detail)
+        #expect(sheet.path === home.path)
+        let host = hasGlobals ? engine.root : detail
+        #expect(engine.routePresentation(from: host, matching: .sheet)?.scope === sheet)
+        #expect(engine.routePresentation(from: hasGlobals ? detail : engine.root, matching: .sheet) == nil)
+    }
+
     @Test(arguments: [false, true], [false, true])
     func globalCoverKeepsItsLogicalPresenterWhileTheContainerHostsIt(branchMounted: Bool, hasUnmountedDetail: Bool) async throws {
         let owner = branchFixture(), engine = owner.engine, root = engine.root
@@ -524,9 +560,9 @@ struct GlobalMapTests {
         let sheet = engine.currentRouteScope
         #expect(sheet.route is SecondFactor)
         #expect(sheet.presentationOrigin === inner)
-        #expect(root.lane.modal === outer)
-        #expect(outer.lane.modal === inner)
-        #expect(inner.lane.modal === sheet)
+        #expect(root.modal === outer)
+        #expect(outer.modal === inner)
+        #expect(inner.modal === sheet)
         #expect(engine.routePresentation(from: outer, matching: .cover(.slide), hostedBy: outerHost)?.scope === inner)
 
         let innerHost = installPresentationHost(inner, in: engine)
@@ -571,8 +607,8 @@ struct GlobalMapTests {
         #expect(sheet.route is SecondFactor)
         #expect(sheet.presentationOrigin === cover)
         #expect(engine.routePresentation(from: cover, matching: .sheet, hostedBy: coverHost)?.scope === sheet)
-        #expect(root.lane.modal === cover)
-        #expect(cover.lane.modal === sheet)
+        #expect(root.modal === cover)
+        #expect(cover.modal === sheet)
         #expect(home.path.isEmpty)
 
         // Model-only host teardown is driven explicitly, without a SwiftUI window.

@@ -28,10 +28,7 @@ extension RouterEngine {
         log.departureDebug(.unwindPreviousRequested)
 
         guard sourceScope.belongs(to: tree) else { return false }
-        guard sourceScope !== root else { return false }
-        guard
-            let retained = sourceScope.routePath.scope(before: sourceScope)
-        else {
+        guard let retained = sourceScope.previousRouteScope else {
             log.departureDebug(.unwindSkippedNoRoute)
             return false
         }
@@ -234,7 +231,7 @@ extension RouterEngine {
             return true
         }
 
-        let previousBranch = scope.activeBranch
+        guard let previousBranch = scope.activeBranch else { return false }
         let (didActivate, dismissal) = commitBranchSelection(branchID, in: scope, writesBinding: true)
         if didActivate {
             log.departureDebug(.branchActivated(from: previousBranch, to: branchID, scope: scope))
@@ -251,7 +248,7 @@ extension RouterEngine {
 
     func commitBranchSelection(_ branch: AnyHashable, in scope: RouteScope, writesBinding: Bool)
         -> (accepted: Bool, dismissal: NavigationOperation?) {
-        let previousBranch = scope.activeBranch
+        guard let previousBranch = scope.activeBranch else { return (false, nil) }
         guard previousBranch != branch else { return (true, nil) }
 
         var accepted = false
@@ -259,7 +256,7 @@ extension RouterEngine {
         mutateRouteGraph {
             accepted = scope.setActiveBranch(branch, writesBinding: writesBinding)
             guard accepted, !scope.isConcurrent, let outgoingBranch = scope.branchScopes[previousBranch],
-                  let modal = scope.lane.modal, modal.presentationDeclaration?.isGlobal != true,
+                  let modal = scope.modal, modal.presentationDeclaration?.isGlobal != true,
                   modal.ancestry.contains(where: { $0 === outgoingBranch })
             else { return }
             if hasGlobalPresentation(startingAt: modal) {
@@ -282,7 +279,7 @@ extension RouterEngine {
 
     func hasGlobalPresentation(startingAt modal: RouteScope) -> Bool {
         modal.presentationDeclaration?.isGlobal == true
-            || RouteTree.modalStack(in: modal.lane).contains { $0.presentationDeclaration?.isGlobal == true }
+            || RouteTree.modalStack(in: modal).contains { $0.presentationDeclaration?.isGlobal == true }
             || navigationOperations.lazy.flatMap(\.removedScopes).contains {
                 $0.presentationDeclaration?.isGlobal == true && $0.isAwaitingPresentationEnd
                     && $0.ancestry.contains { $0 === modal }
@@ -410,9 +407,9 @@ extension RouterEngine {
         var effects: [(scope: RouteScope, removedCount: Int)] = []
         mutateRouteGraph {
             let global = plan.survivingGlobal
-            if let global { global.previousRouteScope?.removeContinuation(in: global.routePath) }
+            if let global { global.previousRouteScope?.removeContinuation() }
             for scope in plan.retainedScopes {
-                let path = scope.routePath
+                let path = scope.path
                 let count = path.scopesRemoved(after: scope).count
                 effects.append((scope, count))
                 if count > 0 { path.keepThrough(scope) }
@@ -428,7 +425,7 @@ extension RouterEngine {
                 continue
             }
 
-            if effect.scope === effect.scope.routePath.owner {
+            if effect.scope === effect.scope.path.owner {
                 log.departureDebug(.pathCleared(removedCount: effect.removedCount))
             } else {
                 log.departureDebug(.pathTrimmed(
@@ -559,7 +556,7 @@ extension RouterEngine {
             operation.rehostingGlobal = global
             // The old native hierarchy can emit callbacks for all of its modals,
             // including the ones that remain live in the global's subtree.
-            for modal in RouteTree.modalStack(in: global.lane).reversed() { modal.endNativePresentationForRehosting() }
+            for modal in RouteTree.modalStack(in: global).reversed() { modal.endNativePresentationForRehosting() }
             global.endNativePresentationForRehosting()
         }
         applyUnwindPlan(plan, hostingGlobalAt: nativeHost)
@@ -767,7 +764,7 @@ extension RouterEngine {
 
     func nativeHostForSurvivingGlobal(in plan: RouteTree.UnwindPlan) -> RouteScope? {
         guard let global = plan.survivingGlobal, let landing = plan.retainedScopes.first else { return nil }
-        if let host = global.presentation?.nativeHost, host.lane === landing.lane,
+        if let host = global.presentation?.nativeHost, host.modalRoot === landing.modalRoot,
            landing.ancestry.contains(where: { $0 === host }) { return host }
         return landing.globalModalHost
     }
@@ -807,7 +804,7 @@ private extension RouteScope {
 
     func firstUnwindHandlerBinding(for routeType: any Route.Type, payload: Any?, in tree: RouteTree,
                                   excluding removed: Set<ObjectIdentifier>) -> DeclarationBinding<UnwindHandlerMatch>? {
-        guard tree.routePath(containing: self) != nil else { return nil }
+        guard belongs(to: tree) else { return nil }
         for currentScope in ancestry {
             if !removed.contains(ObjectIdentifier(currentScope)),
                let binding = currentScope.unwindHandlerBinding(for: routeType, payload: payload, in: tree) {

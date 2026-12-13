@@ -188,7 +188,7 @@ import Testing
         }
         #expect(!rootAccepted)
         #expect(!columnAccepted)
-        #expect(engine.root.lane.modal === modal)
+        #expect(engine.root.modal === modal)
         #expect(sidebar.path.last === sidebarPush)
         #expect(detail.path.last === detailPush)
 

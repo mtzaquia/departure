@@ -520,7 +520,7 @@ extension RouterEngine.ResolvedRouteTarget {
 
 private extension RouteScope {
     var unwindDebugDescription: String {
-        owningPath == nil ? "owner" : "scope(\(departureDebugDescription))"
+        previousRouteScope == nil ? "owner" : "scope(\(departureDebugDescription))"
     }
 }
 

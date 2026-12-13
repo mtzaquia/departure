@@ -6,6 +6,25 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct RouteTreeTests {
+    @Test func aCutKeepsBranchesAtItsAnchorAndDropsRedundantDescendantCuts() async throws {
+        let (engine, path, container) = try await nestedBranchFixture(rootIsBranched: false)
+        let active = try #require(container.branchScopes["active"])
+        let pushed = try #require(active.path.last)
+        let next = RouteScope(id: "next", route: LoginRoute())
+        path.append(next)
+
+        let plan = RouteTree.UnwindPlan(retaining: [next, pushed, active, container, active])
+        #expect(plan.retainedScopes.map(ObjectIdentifier.init) == [active, container].map(ObjectIdentifier.init))
+        #expect(plan.removedScopes.map(ObjectIdentifier.init) == [pushed, next].map(ObjectIdentifier.init))
+        engine.applyUnwindPlan(plan)
+        #expect(container.belongs(to: engine.tree))
+        #expect(active.belongs(to: engine.tree))
+        #expect(active.path.isEmpty)
+        #expect(container.branchScopes["inactive"]?.path.last?.route is MessageRoute)
+        #expect(!pushed.belongs(to: engine.tree))
+        #expect(!next.belongs(to: engine.tree))
+    }
+
     @Test func scopeAnchorsCaptureAnOutgoingSubtreeWithoutRedundantBranchCuts() async throws {
         let (engine, _, container) = try await nestedBranchFixture(rootIsBranched: false)
         let active = try #require(container.branchScopes["active"])
@@ -122,7 +141,7 @@ struct RouteTreeTests {
         #expect(engine.routePhase(for: home) == .active)
     }
 
-    @Test func forwardPathsAndNestedModalLanesHaveOneStructuralLocation() async throws {
+    @Test func nestedModalsStayOnTheirOriginalPath() async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             testPush(testDestination(NumberedRoute.self)) {
                 testSheet(testDestination(LoginRoute.self)) {
@@ -142,8 +161,8 @@ struct RouteTreeTests {
         let path = engine.tree.rootPath
         let scopes = path.scopes
         #expect(scopes.count == 4)
-        #expect(scopes.map(\.pathDepth) == [1, 2, 3, 4])
-        #expect(scopes.map { $0.lane.depth } == [0, 1, 1, 2])
+        #expect(scopes.compactMap(\.previousRouteScope).map(ObjectIdentifier.init)
+            == ([engine.root] + scopes.dropLast()).map(ObjectIdentifier.init))
         let push = try #require(scopes.first)
         let sheet = try #require(scopes.first { $0.route is LoginRoute })
         let detail = try #require(scopes.first { $0.route is HomeDetailRoute })
@@ -151,21 +170,23 @@ struct RouteTreeTests {
         let inner = try #require(sheet.branchScopes["inner"])
         #expect(engine.tree.currentRouteScope === cover)
         #expect(engine.tree.currentRoutePath === path)
+        #expect(scopes.map { ObjectIdentifier($0.modalRoot) }
+            == [engine.root, sheet, sheet, cover].map(ObjectIdentifier.init))
         #expect(engine.root.continuation === push)
-        #expect(engine.root.lane.modal === sheet)
+        #expect(engine.root.modal === sheet)
         #expect(sheet.continuation === detail)
-        #expect(sheet.lane.modal === cover)
-        #expect(inner.lane === sheet.lane)
-        #expect(inner.pathDepth == sheet.pathDepth)
-        #expect(scopes.allSatisfy { $0.owningPath === path && $0.belongs(to: engine.tree) })
+        #expect(sheet.modal === cover)
+        #expect(inner.modalRoot === sheet.modalRoot)
+        #expect(inner.parent === sheet && inner.previousRouteScope == nil)
+        #expect(scopes.allSatisfy { $0.path === path && $0.belongs(to: engine.tree) })
         let stale = Router(engine: engine, scope: detail)
         #expect(await Router(engine: engine, scope: sheet).unwind(.current))
         #expect(path.scopes.count == 1)
         #expect(path.last === push)
         #expect(engine.tree.currentRouteScope === push)
         #expect(engine.tree.currentRoutePath === path)
-        #expect(engine.root.lane.modal == nil)
-        #expect(sheet.lane.modal == nil)
+        #expect(engine.root.modal == nil)
+        #expect(sheet.modal == nil)
         #expect(sheet.continuation === detail)
         #expect(!inner.belongs(to: engine.tree))
         #expect(!detail.belongs(to: engine.tree))
@@ -207,25 +228,25 @@ struct RouteTreeTests {
         let detail = try #require(home.path.last)
         await Router(engine: engine, scope: detail).present(AlertRoute())
         let nested = try #require(home.path.last)
-        #expect(home.lane === wallet.lane)
-        #expect(home.lane === engine.root.lane)
-        #expect(home.lane.modal === sheet)
-        #expect(sheet.lane.modal === nested)
+        #expect(home.modalRoot === wallet.modalRoot)
+        #expect(home.modalRoot === engine.root.modalRoot)
+        #expect(home.modal === sheet)
+        #expect(sheet.modal === nested)
         await Router(engine: engine, scope: walletPush).present(MessageRoute())
         let replacement = try #require(wallet.path.last)
         #expect(replacement.route is MessageRoute)
-        #expect(engine.root.lane.modal === replacement)
+        #expect(engine.root.modal === replacement)
         #expect(home.path.scopes.count == 1)
         #expect(home.path.last === homePush)
         #expect(wallet.path.scopes.count == 2)
         #expect(wallet.path.first === walletPush)
-        #expect(sheet.lane.modal == nil)
+        #expect(sheet.modal == nil)
         #expect(!sheet.belongs(to: engine.tree))
         #expect(!nested.belongs(to: engine.tree))
         #expect(await Router(engine: engine, scope: walletPush).unwind(.current))
         #expect(wallet.path.isEmpty)
         #expect(home.path.last === homePush)
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
     }
 
 

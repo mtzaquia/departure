@@ -301,14 +301,14 @@ struct ReplaceTests {
         #expect(fixture.engine.pendingRoute == nil)
     }
 
-    @Test func selectionDoesNotOccupyTheSharedModalLane() async throws {
+    @Test func selectionDoesNotBlockASharedModal() async throws {
         let fixture = ReplaceFixture()
         await fixture.router.branch("wallet").present(SelectedRoute(number: 1))
         let selected = try #require(fixture.wallet.path.first)
         fixture.installChildren(on: selected)
         await fixture.local(selected).present(OverlayRoute())
-        #expect(selected.lane.depth == 0)
-        #expect(fixture.engine.tree.root.lane.modal != nil)
+        #expect(selected.modalRoot === fixture.engine.root)
+        #expect(fixture.engine.tree.root.modal != nil)
         #expect(fixture.engine.tree.currentModalScope?.route is OverlayRoute)
         #expect(fixture.engine.routePresentation(from: fixture.wallet, matching: .replace)?.scope === selected)
     }

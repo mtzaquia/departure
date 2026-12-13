@@ -31,7 +31,7 @@ extension RouteScope {
 
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection) {
         bindRoutingHost(Self.testSelectionOwner, automatic: false, selection: selection)
-        if branchContainer != nil { setActiveBranch(selection.value(), writesBinding: false) }
+        if activeBranch != nil { setActiveBranch(selection.value(), writesBinding: false) }
     }
 
     func define(_ declarations: [RouteScopeDeclaration], concurrent: Bool? = nil) {
@@ -48,7 +48,7 @@ extension RouteScope {
         if let id { self.id = id }
         define(definitions, concurrent: concurrent)
         if let selection {
-            if branchContainer == nil { branchContainer = BranchContainerState(selectedBranch: selection.value()) }
+            if activeBranch == nil { setActiveBranch(selection.value(), writesBinding: false) }
             bindTestBranchSelection(selection)
         }
         return true
@@ -64,20 +64,18 @@ extension RouteScope {
             let inherited = compiled.routeAttachments.filter { !explicitTypes.contains(ObjectIdentifier($0.routeType)) }
             scope.useDefinitions(RouteDefinitions([RouteScopeDeclaration(routes: scope.routeAttachments + inherited)]))
             for id in compiled.branchScopes.keys where scope.branchScopes[id] == nil {
-                scope.branchScopes[id] = compiled.branchScopes[id]
-                scope.branchScopes[id]?.parent = scope
+                let child = compiled.branchScopes[id]
+                compiled.setBranch(nil, for: id)
+                scope.setBranch(child, for: id)
             }
         }
-        branchScopes[branch] = scope
-        scope.parent = self
-        scope.branchID = branch
+        setBranch(scope, for: branch)
         if let presentationHostID { scope.bindRoutingHost(presentationHostID, automatic: false) }
         return didChange
     }
     func detachTestBranch(_ scope: RouteScope, for branch: AnyHashable) {
         guard branchScopes[branch] === scope else { return }
-        branchScopes[branch] = nil
-        scope.parent = nil
+        setBranch(nil, for: branch)
         // Its structural branch identity survives detachment, as it does in outgoing trees.
     }
 }

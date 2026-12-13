@@ -20,56 +20,51 @@
 //  SOFTWARE.
 //
 
-import Foundation
-
-final class RoutePath: Identifiable {
-    let id = UUID()
-    weak var owner: RouteScope?
-    var scopes: [RouteScope] {
-        var result: [RouteScope] = []
-        var current = owner
-        while let next = current?.next(in: self) {
-            result.append(next)
-            current = next
-        }
-        return result
-    }
+/// A view of a root or branch's forward chain. Only continuation edges own destinations.
+final class RoutePath {
+    private(set) weak var owner: RouteScope?
 
     init(owner: RouteScope) { self.owner = owner }
 
+    var scopes: [RouteScope] { owner.map { destinations(after: $0) } ?? [] }
     var isEmpty: Bool { first == nil }
     var count: Int { scopes.count }
-    var first: RouteScope? { owner?.next(in: self) }
-    var last: RouteScope? { scopes.last }
-
-    func append(_ routeScope: RouteScope) {
-        (last ?? owner)?.append(routeScope, in: self)
+    var first: RouteScope? { owner?.continuation }
+    var last: RouteScope? {
+        var scope = first
+        while let next = scope?.continuation { scope = next }
+        return scope
     }
 
-    func contains(_ routeScope: RouteScope) -> Bool {
-        routeScope === owner || scopes.contains { $0 === routeScope }
-        || routeScope.parent.map(contains) == true
+    func branchPaths(includingInactive: Bool) -> [RoutePath] {
+        guard let owner else { return [] }
+        return ([owner] + scopes).flatMap { $0.branchPaths(includingInactive: includingInactive) }
     }
 
-    func scope(before routeScope: RouteScope) -> RouteScope? {
-        guard contains(routeScope) else { return nil }
-        return routeScope === owner ? owner : routeScope.previousRouteScope
+    func append(_ scope: RouteScope) {
+        (last ?? owner)?.append(scope)
+    }
+
+    func contains(_ scope: RouteScope) -> Bool {
+        var current = owner
+        while let position = current {
+            if position === scope { return true }
+            current = position.continuation
+        }
+        return false
     }
 
     func keepThrough(_ scope: RouteScope) {
         guard contains(scope) else { return }
-        // Cut one owning edge. Outgoing snapshots retain the detached subtree until exit.
-        scope.removeContinuation(in: self)
+        scope.removeContinuation()
     }
 
     func scopesRemoved(after scope: RouteScope) -> [RouteScope] {
-        guard contains(scope) else { return [] }
-        var removed: [RouteScope] = []
-        var current = scope
-        while let next = current.next(in: self) {
-            removed.append(next)
-            current = next
-        }
-        return removed
+        contains(scope) ? destinations(after: scope) : []
+    }
+
+    private func destinations(after scope: RouteScope) -> [RouteScope] {
+        guard let first = scope.continuation else { return [] }
+        return Array(sequence(first: first) { $0.continuation })
     }
 }

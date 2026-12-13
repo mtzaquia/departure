@@ -31,13 +31,13 @@ extension RouteScope {
         let branches = branchScopes.keys.compactMap { branch in
             includingInactive || participates(inBranch: branch) ? branchScopes[branch] : nil
         }
-        return branches.flatMap { [$0.path] + $0.branchPaths(includingInactive: includingInactive) }
-            + path.scopes.flatMap { $0.branchPaths(includingInactive: includingInactive) }
+        return branches.flatMap { branch in
+            [branch.path] + branch.path.branchPaths(includingInactive: includingInactive)
+        }
     }
 
-    var activeBranch: AnyHashable {
-        access(keyPath: \.branchContainer)
-        return branchContainer?.selectedBranch ?? id
+    var selectedBranchScope: RouteScope? {
+        activeBranch.flatMap { branchScopes[$0] }
     }
 
     var isConcurrent: Bool {
@@ -45,9 +45,9 @@ extension RouteScope {
     }
 
     var activeLocalScope: RouteScope {
-        path.last?.activeLocalScope
-        ?? branchScopes[activeBranch]?.activeLocalScope
-        ?? self
+        var scope = self
+        while let next = scope.continuation ?? scope.selectedBranchScope { scope = next }
+        return scope
     }
 
     func participates(inBranch branch: AnyHashable) -> Bool {
@@ -69,38 +69,20 @@ extension RouteScope {
 
     var stableModalHost: RouteScope {
         guard tree?.root.definitions.globals != nil else { return self }
-        let presentingLane = lane
+        let presentingRoot = modalRoot
         // SwiftUI can destroy a tab's presentation modifier on deselection.
         // Anchor the native modal outside the tab, without moving its route.
         return enclosingBranches.last { owner, _ in
-            owner.lane === presentingLane && !owner.isConcurrent
+            owner.modalRoot === presentingRoot && !owner.isConcurrent
                 && owner.isAvailableForPresentation && owner.presentationHostID != nil
         }?.owner ?? self
     }
 
     var globalModalHost: RouteScope {
-        let presentingLane = lane
+        let presentingRoot = modalRoot
         // A global can outlive a native pop. Prefer the outermost available
-        // presentation host within its lane, while keeping logical ancestry.
-        let hosts = ancestry.reversed().filter { $0.lane === presentingLane && $0.presentationHostID != nil }
+        // host at this modal level while keeping logical ancestry.
+        let hosts = ancestry.reversed().filter { $0.modalRoot === presentingRoot && $0.presentationHostID != nil }
         return hosts.first(where: \.isAvailableForPresentation) ?? hosts.first ?? self
-    }
-}
-
-// MARK: - Selection
-
-extension RouteScope {
-    @discardableResult
-    func setActiveBranch(_ branch: AnyHashable, writesBinding: Bool = true) -> Bool {
-        guard !hasConflictingBranchSelection else { return false }
-        if writesBinding, let selection = branchSelection, !selection.setValue(branch) { return false }
-        var container = branchContainer ?? BranchContainerState(selectedBranch: branch)
-        let update = {
-            container.selectedBranch = branch
-            self.branchContainer = container
-        }
-        if activeBranch != branch { withMutation(keyPath: \.branchContainer, update) }
-        else { update() }
-        return true
     }
 }

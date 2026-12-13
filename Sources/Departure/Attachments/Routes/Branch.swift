@@ -31,7 +31,7 @@ public struct Branch<Selection: Hashable & Sendable>: Sendable {
     var routeScopeDeclarations: [RouteScopeDeclaration] { [.init(branch: selection, children: declarations)] }
 }
 
-/// Branches have independent paths and share the enclosing modal lane.
+/// Branches keep independent paths and share one sheet or cover at each modal level.
 public struct Branches: Sendable {
     let declarations: [RouteScopeDeclaration]
     /// Creates independent branch paths with optional concurrent participation.

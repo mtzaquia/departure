@@ -638,7 +638,8 @@ struct RouterTests {
         #expect(selectedTab() == .wallet)
         #expect(router.tree.rootPath.count == 2)
         #expect(router.tree.rootPath.last?.route is MessageRoute)
-        #expect(landingScope.path.isEmpty)
+        #expect(landingScope.path === router.tree.rootPath)
+        #expect(landingScope.continuation === router.tree.rootPath.last)
         #expect(walletScope.path.isEmpty)
         #expect(router.routePresentationBinding(from: landingScope, matching: .sheet).wrappedValue?.scope === router.tree.rootPath.last)
 
@@ -1350,8 +1351,8 @@ struct RouterTests {
         await router.requestRoute(SettingsRoute())
         let settingsScope = try #require(router.tree.rootPath.last)
 
-        #expect(loginScope.lane.depth == 1)
-        #expect(settingsScope.lane.depth == 2)
+        #expect(router.root.modal === loginScope)
+        #expect(loginScope.modal === settingsScope)
         #expect(router.routePresentationBinding(from: router.root, matching: .sheet).wrappedValue?.scope === loginScope)
         #expect(router.routePresentationBinding(from: loginScope, matching: .sheet).wrappedValue?.scope === settingsScope)
 
@@ -2269,7 +2270,7 @@ struct RouterTests {
         await router.requestRoute(SettingsRoute())
 
         #expect(selectedTab() == .wallet)
-        // Branches preserve independent push paths, but share the modal lane. Presenting the
+        // Branches keep separate push paths and share a modal. Presenting the
         // wallet sheet retires the home sheet before the root unwind begins.
         #expect(homeScope.path.count == 1)
         #expect(homeScope.path.last?.route is HomeDetailRoute)
@@ -2715,7 +2716,7 @@ struct RouterTests {
     @Test func scopedCurrentUnwindKeepsModalPushSnapshotUntilSheetLeavesView() async throws {
         let router = RouterEngine()
         let sheetScope = RouteScope(id: LoginRoute().id, route: LoginRoute())
-        let pushedScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute(), parent: sheetScope)
+        let pushedScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute())
 
         router.root.defineTestMap(
             id: "root",
@@ -2806,7 +2807,7 @@ struct RouterTests {
     @Test func sheetBindingDismissalPreservesNestedPushUntilSheetLeavesView() async throws {
         let router = RouterEngine()
         let sheetScope = RouteScope(id: LoginRoute().id, route: LoginRoute())
-        let pushedScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute(), parent: sheetScope)
+        let pushedScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute())
 
         router.root.defineTestMap(
             id: nil,
@@ -3482,7 +3483,7 @@ struct RouterTests {
         #expect(router.routePresentationBinding(from: homeScope, matching: .sheet).wrappedValue == nil)
     }
 
-    @Test func presentingModalInSiblingBranchClearsSharedModalLane() async throws {
+    @Test func presentingModalInSiblingBranchReplacesThePreviousModal() async throws {
         let router = RouterEngine()
         let (selection, _) = tabSelection(.home)
 

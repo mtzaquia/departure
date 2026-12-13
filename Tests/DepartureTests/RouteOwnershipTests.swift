@@ -6,14 +6,39 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct RouteOwnershipTests {
+    @Test func modalObservationIgnoresUnrelatedPushesButTracksSharedPresentation() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches(concurrent: true) {
+                Branch("list") { testPush(testDestination(HomeDetailRoute.self)) }
+                Branch("detail") { testSheet(testDestination(MessageRoute.self)) }
+            }
+        })
+        let list = try #require(engine.root.branchScopes["list"])
+        let detail = try #require(engine.root.branchScopes["detail"])
+        let changes = OwnershipObservationCount()
+        withObservationTracking {
+            #expect(detail.modal == nil)
+        } onChange: {
+            MainActor.assumeIsolated { changes.value += 1 }
+        }
+
+        await Router(engine: engine, scope: list).present(HomeDetailRoute())
+        #expect(list.path.last?.route is HomeDetailRoute)
+        #expect(changes.value == 0)
+        await Router(engine: engine, scope: detail).present(MessageRoute())
+        #expect(changes.value == 1)
+        #expect(list.modal?.route is MessageRoute)
+        #expect(list.modal === detail.modal)
+    }
+
     @Test func detachingABranchedModalReleasesItsEntireSubtree() async throws {
         let (engine, probe) = try await detachModalSubtree()
         #expect(probe.scope == nil)
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
         #expect(engine.tree.rootPath.isEmpty)
     }
 
-    @Test func outgoingSnapshotRetainsObjectsWithoutOccupyingTheLiveLane() async throws {
+    @Test func outgoingSnapshotRetainsObjectsWithoutBlockingANewModal() async throws {
         let engine: RouterEngine
         let probe: RoutingOwnershipProbe
         var snapshot: PresentedRoute?
@@ -21,7 +46,7 @@ struct RouteOwnershipTests {
         #expect(probe.scope != nil)
         #expect(snapshot!.scope.belongs(to: engine.tree) == false)
         #expect(!engine.tree.rootPath.contains(snapshot!.scope))
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
 
         let root = Router(engine: engine, scope: engine.root)
         await root.present(LoginRoute())
@@ -30,7 +55,7 @@ struct RouteOwnershipTests {
         engine.hostDidAttach(branch, view: nil, id: UUID())
         await Router(engine: engine, scope: replacement).branch("modal").present(MessageRoute())
         let modal = try #require(branch.path.last)
-        #expect(engine.root.lane.modal === modal)
+        #expect(engine.root.modal === modal)
         #expect(modal !== probe.scope)
 
         // The outgoing destination remains intact for its native exit.
@@ -39,17 +64,17 @@ struct RouteOwnershipTests {
         #expect(probe.scope == nil)
     }
 
-    @Test func laneObservationInvalidatesWhenItsOccupantsOwningEdgeIsCut() async throws {
+    @Test func modalObservationInvalidatesWhenItsPresenterIsRemoved() async throws {
         let (engine, container, modal) = try await modalSubtree()
         let changes = OwnershipObservationCount()
         withObservationTracking {
-            #expect(engine.root.lane.modal === modal)
+            #expect(engine.root.modal === modal)
         } onChange: {
             MainActor.assumeIsolated { changes.value += 1 }
         }
         engine.tree.rootPath.keepThrough(engine.root)
         #expect(changes.value == 1)
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
         #expect(container.branchScopes["modal"]?.path.last === modal)
     }
 

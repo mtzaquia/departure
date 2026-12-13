@@ -49,12 +49,11 @@ final class RouteScope: Identifiable {
     @ObservationIgnored var id: AnyHashable
 
     @ObservationIgnored let route: (any Route)?
-    @ObservationIgnored weak var parent: RouteScope?
-
-    @ObservationIgnored var branchID: AnyHashable?
+    @ObservationIgnored private(set) weak var predecessor: RouteScope?
+    @ObservationIgnored private(set) var branchID: AnyHashable?
     @ObservationIgnored private(set) var definitions: RouteDefinitions
-    @ObservationIgnored var branchContainer: BranchContainerState?
-    @ObservationIgnored var branchScopes = OrderedStorage<AnyHashable, RouteScope>()
+    private(set) var activeBranch: AnyHashable?
+    @ObservationIgnored private(set) var branchScopes = OrderedStorage<AnyHashable, RouteScope>()
     @ObservationIgnored var isPendingBranchDismissal = false
 
     // Physical facts belong to the scope; current projections are derived from them.
@@ -90,11 +89,9 @@ final class RouteScope: Identifiable {
     @ObservationIgnored private var readinessWaits: [WeakReadiness] = []
     @ObservationIgnored private(set) var hasEverInstalled = false
 
-    @ObservationIgnored lazy var path = RoutePath(owner: self)
-    @ObservationIgnored private(set) weak var owningPath: RoutePath?
-    @ObservationIgnored private(set) weak var previousRouteScope: RouteScope?
+    @ObservationIgnored private lazy var ownedPath = RoutePath(owner: self)
     @ObservationIgnored weak var anchorTree: RouteTree?
-    @ObservationIgnored private lazy var ownedLane = RouteLane(owner: self)
+    @ObservationIgnored private weak var presentedModal: RouteScope?
     private(set) var continuation: RouteScope?
 
     @ObservationIgnored private(set) var presentation: RouteScopePresentation?
@@ -164,9 +161,8 @@ final class RouteScope: Identifiable {
         presentation?.declaration
     }
 
-    init(id: AnyHashable, route: (any Route)?, parent: RouteScope? = nil, definitions: RouteDefinitions = .empty) {
+    init(id: AnyHashable, route: (any Route)?, definitions: RouteDefinitions = .empty) {
         self.route = route
-        self.parent = parent
         self.id = id
         self.definitions = definitions
         useDefinitions(definitions)
@@ -183,12 +179,8 @@ final class RouteScope: Identifiable {
         guard let container = definitions.branchContainer?.declaration else { return }
         for branch in container.branches.keys where branchScopes[branch] == nil {
             guard let definition = container.branches[branch]?.declaration else { continue }
-            let scope = RouteScope(id: branch, route: nil, parent: self, definitions: definition)
-            scope.branchID = branch
-            branchScopes[branch] = scope
-            if branchContainer == nil {
-                branchContainer = BranchContainerState(selectedBranch: branch)
-            }
+            setBranch(RouteScope(id: branch, route: nil, definitions: definition), for: branch)
+            if activeBranch == nil { activeBranch = branch }
         }
     }
 }
@@ -210,7 +202,7 @@ extension RouteScope {
         to origin: RouteScope,
         declaration: AnyRouteDeclaration
     ) {
-        precondition(presentation == nil && owningPath == nil,
+        precondition(presentation == nil && predecessor == nil,
                      "A destination's presentation is fixed before it enters navigation state.")
         presentation = RouteScopePresentation(
             origin: origin,
@@ -221,72 +213,87 @@ extension RouteScope {
     }
 }
 
-// MARK: - X/Y/Z Ownership
+// MARK: - Navigation tree
 
 extension RouteScope {
-    var lane: RouteLane {
-        if presentationDeclaration?.presentationKind.isModal == true { return ownedLane }
-        return previousRouteScope?.lane ?? parent?.lane ?? ownedLane
+    // Every edge has one weak backlink. A branch starts a path, a destination continues one.
+    var parent: RouteScope? { branchID == nil ? nil : predecessor }
+    var previousRouteScope: RouteScope? { branchID == nil ? predecessor : nil }
+    var ancestry: some Sequence<RouteScope> { sequence(first: self) { $0.predecessor } }
+    var tree: RouteTree? { anchorTree ?? predecessor?.tree }
+
+    var path: RoutePath {
+        var root = self
+        while let previous = root.previousRouteScope { root = previous }
+        return root.ownedPath
     }
 
-    var tree: RouteTree? { anchorTree ?? previousRouteScope?.tree ?? parent?.tree }
-    var routePath: RoutePath { owningPath ?? path }
-    var pathDepth: Int { previousRouteScope.map { $0.pathDepth + 1 } ?? parent?.pathDepth ?? 0 }
-    var previousScopeInTree: RouteScope? { previousRouteScope ?? parent }
-
-    // Includes this scope and follows X/Z ancestry within its tree, including outgoing trees.
-    var ancestry: some Sequence<RouteScope> {
-        sequence(first: self) { $0.previousScopeInTree }
-    }
-
+    // Outgoing views keep their ancestry. Only edges still owned by the root are live.
     func belongs(to tree: RouteTree) -> Bool {
-        if self === tree.root { return anchorTree === tree }
-        if let branchID, let parent {
-            return parent.branchScopes[branchID] === self && parent.belongs(to: tree)
+        var scope = self
+        while let owner = scope.predecessor {
+            if let branch = scope.branchID {
+                guard owner.branchScopes[branch] === scope else { return false }
+            } else if owner.continuation !== scope { return false }
+            scope = owner
         }
-        guard owningPath != nil, let previousRouteScope,
-              previousRouteScope.belongs(to: tree) else { return false }
-        return previousRouteScope.continuation === self
+        return scope === tree.root
     }
 
-    func next(in path: RoutePath) -> RouteScope? {
-        if let continuation, continuation.owningPath === path { return continuation }
-        return nil
+    func setBranch(_ scope: RouteScope?, for branch: AnyHashable) {
+        if let scope {
+            precondition(scope !== self && scope.anchorTree == nil && scope.route == nil)
+            precondition(scope.predecessor == nil || scope.parent === self && scope.branchID == branch)
+        }
+        branchScopes[branch]?.predecessor = nil
+        scope?.branchID = branch
+        scope?.predecessor = self
+        branchScopes[branch] = scope
     }
 
-    func append(_ scope: RouteScope, in path: RoutePath) {
-        precondition(path === path.owner?.path, "Each root or branch has one canonical X path.")
-        precondition(scope !== self && scope.anchorTree == nil && scope.branchID == nil,
-                     "Only a destination instance can extend an X path.")
-        precondition(scope.owningPath == nil, "A route instance has exactly one owning path.")
-        precondition(next(in: path) == nil, "Append begins at the end of its X path.")
-        let isModal = scope.presentationDeclaration?.presentationKind.isModal == true
-        precondition(continuation == nil && (!isModal || lane.modal == nil),
-                     "The owning X continuation or Y modal slot must be vacant.")
-        scope.previousRouteScope = self
-        scope.owningPath = path
+    // Branches and pushes share the closest enclosing modal's slot, or the app root's.
+    var modalRoot: RouteScope {
+        var root = self
+        while root.presentationDeclaration?.presentationKind.isModal != true, let previous = root.predecessor {
+            root = previous
+        }
+        return root
+    }
+
+    var modal: RouteScope? {
+        let root = modalRoot
+        // Observing a search through every branch would invalidate readers on unrelated pushes.
+        root.access(keyPath: \.modal)
+        guard let modal = root.presentedModal, let tree = root.tree, modal.belongs(to: tree),
+              modal.previousRouteScope?.modalRoot === root else { return nil }
+        return modal
+    }
+
+    func append(_ scope: RouteScope) {
+        precondition(scope.predecessor == nil && scope.anchorTree == nil && scope.branchID == nil)
+        connect(scope)
+    }
+
+    private func connect(_ scope: RouteScope) {
+        precondition(scope !== self && continuation == nil)
+        let modalOwner = scope.presentationDeclaration?.presentationKind.isModal == true ? modalRoot : nil
+        precondition(modalOwner?.modal == nil, "A modal already occupies this level.")
+        scope.predecessor = self
         continuation = scope
-        if isModal { lane.present(scope) }
+        if let modalOwner {
+            modalOwner.withMutation(keyPath: \.modal) { modalOwner.presentedModal = scope }
+        }
     }
 
-    func removeContinuation(in path: RoutePath) {
-        if continuation?.owningPath === path { continuation = nil }
-    }
+    func removeContinuation() { continuation = nil }
 
-    /// Reconnect a detached global and its entire continuation without replacing any destination.
+    /// The entire surviving subtree follows the new predecessor, including nested branches.
     func reattachGlobal(after landing: RouteScope, hostedBy host: RouteScope) {
-        guard let declaration = presentationDeclaration, let oldPath = owningPath else { return }
-        let suffix = sequence(first: self) { $0.next(in: oldPath) }
-        let newPath = landing.routePath
-        // The continuation still uses its old path while we discover it.
-        for scope in Array(suffix) { scope.owningPath = newPath }
-        previousRouteScope = landing
+        guard let declaration = presentationDeclaration, declaration.isGlobal else { return }
+        precondition(previousRouteScope?.continuation !== self)
         presentation = RouteScopePresentation(origin: landing, nativeHost: host, declaration: declaration)
-        precondition(landing.continuation == nil)
-        landing.continuation = self
-        if landing.lane.modal !== self { landing.lane.present(self) }
+        landing.connect(self)
     }
-
 }
 
 // MARK: - Physical Hosting
@@ -337,7 +344,7 @@ extension RouteScope {
         guard presentationHostID == id else { return [] }
         let globals = tree?.root.definitions.globals
         var styles = definitions.presentationStyles.union(globals?.presentationStyles ?? [])
-        if globals != nil, branchContainer != nil, !isConcurrent {
+        if globals != nil, activeBranch != nil, !isConcurrent {
             // A branch sheet can become the native presenter of a global.
             styles.formUnion([.sheet, .cover(.slide), .cover(.fade)])
         }
@@ -418,7 +425,7 @@ extension RouteScope {
 
     // Selection ownership is a projection of routing attachments, not another registry.
     var needsBranchSelectionSynchronization: Bool {
-        guard branchContainer != nil else { return false }
+        guard let activeBranch else { return false }
         return routingHosts.values.lazy.compactMap(\.selection).contains { $0.value() != activeBranch }
     }
 
@@ -436,8 +443,16 @@ extension RouteScope {
         return routingHosts[id]?.selection
     }
 
+    @discardableResult
+    func setActiveBranch(_ branch: AnyHashable, writesBinding: Bool = true) -> Bool {
+        guard !hasConflictingBranchSelection else { return false }
+        if writesBinding, let selection = branchSelection, !selection.setValue(branch) { return false }
+        if activeBranch != branch { activeBranch = branch }
+        return true
+    }
+
     func restoreBranchSelection() {
-        guard branchContainer != nil else { return }
+        guard let activeBranch else { return }
         for selection in routingHosts.values.compactMap(\.selection) where selection.value() != activeBranch {
             _ = selection.setValue(activeBranch)
         }
@@ -457,7 +472,7 @@ extension RouteScope {
     }
 
     func hookBinding(for identity: HookDeclarationIdentity, in tree: RouteTree) -> DeclarationBinding<AnyHookDeclaration>? {
-        guard tree.routePath(containing: self) != nil else { return nil }
+        guard belongs(to: tree) else { return nil }
         return hookBindings[identity]
     }
 
@@ -479,7 +494,7 @@ extension RouteScope {
     func uninstallHookDeclarations(sourceID: AnyHashable) { hookSources[sourceID] = nil }
 
     func unwindHandlerBinding(for routeType: any Route.Type, payload: Any?, in tree: RouteTree) -> DeclarationBinding<AnyHookDeclaration>? {
-        guard tree.routePath(containing: self) != nil else { return nil }
+        guard belongs(to: tree) else { return nil }
         let bindings = hookBindings
         let exact = HookDeclarationIdentity.unwindHandler(ObjectIdentifier(routeType),
             payload: payload.map { ObjectIdentifier(type(of: $0)) })

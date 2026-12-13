@@ -87,12 +87,12 @@ extension RouteTree {
         // One ordered search reads definitions without constructing intermediate matches.
         // Explicit branch handles omit branch look-forward and sibling fallback.
         func lookupScopedDeclaration(at source: RouteScope) -> PresentationDeclaration? {
-            let selectedRoot = source.branchScopes[source.activeBranch]
+            let selectedRoot = source.selectedBranchScope
             let selectedDestination = includingBranches ? selectedRoot?.activeLocalScope : nil
             let locations = [selectedDestination !== selectedRoot ? selectedDestination : nil, source].compactMap { $0 }
             for location in locations {
-                let owners = includingBranches && location.branchContainer != nil
-                    ? [location.branchScopes[location.activeBranch], location].compactMap { $0 }
+                let owners = includingBranches && location.activeBranch != nil
+                    ? [location.selectedBranchScope, location].compactMap { $0 }
                         + location.branchScopes.keys.filter { $0 != location.activeBranch }.compactMap { location.branchScopes[$0] }
                     : [location]
                 for owner in owners {

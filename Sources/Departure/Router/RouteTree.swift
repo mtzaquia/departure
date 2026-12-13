@@ -33,27 +33,21 @@ final class RouteTree {
         let survivingGlobal: RouteScope?
 
         init(retaining scopes: [RouteScope] = [], preservingGlobalsAbove source: RouteScope? = nil) {
-            var retained: [RouteScope] = []
-            for scope in scopes {
-                if let index = retained.firstIndex(where: { $0.routePath === scope.routePath }) {
-                    if scope.pathDepth < retained[index].pathDepth { retained[index] = scope }
-                } else {
-                    retained.append(scope)
+            // Cutting a continuation removes everything below that edge. A branch
+            // rooted at the cut itself survives, so it can still need its own cut.
+            let cuts = Set(scopes.map(ObjectIdentifier.init))
+            var seen = Set<ObjectIdentifier>()
+            retainedScopes = scopes.filter { scope in
+                seen.insert(ObjectIdentifier(scope)).inserted && !scope.ancestry.contains { ancestor in
+                    guard let previous = ancestor.previousRouteScope else { return false }
+                    return cuts.contains(ObjectIdentifier(previous))
                 }
-            }
-            let detachedScopeIDs = Set(retained.flatMap {
-                $0.routePath.scopesRemoved(after: $0)
-            }.map(ObjectIdentifier.init))
-            self.retainedScopes = retained.filter { retainedScope in
-                retainedScope.routePath.owner?.ancestry.contains {
-                    detachedScopeIDs.contains(ObjectIdentifier($0))
-                } != true
             }
             // Descendants leave with their owner. Capture their outgoing paths
             // for snapshots and completion, without adding another tree mutation.
             let outgoingPaths = self.retainedScopes.flatMap { scope in
-                let removed = scope.routePath.scopesRemoved(after: scope)
-                return [PreservedRoutePath(routePath: scope.routePath, scopes: removed)]
+                let removed = scope.path.scopesRemoved(after: scope)
+                return [PreservedRoutePath(routePath: scope.path, scopes: removed)]
                     + removed.flatMap { $0.branchPaths() }.map {
                         PreservedRoutePath(routePath: $0, scopes: $0.scopes)
                     }
@@ -84,32 +78,27 @@ final class RouteTree {
     }
 
     var currentRouteScope: RouteScope {
-        guard let modal = currentModalScope else { return root.activeLocalScope }
-        return (modal.routePath.last ?? modal).activeLocalScope
+        (currentModalScope ?? root).activeLocalScope
     }
-    var currentRoutePath: RoutePath { currentRouteScope.routePath }
+    var currentRoutePath: RoutePath { currentRouteScope.path }
 
     func routePath(containing scope: RouteScope) -> RoutePath? {
         guard scope.belongs(to: self) else { return nil }
-        return scope.routePath
+        return scope.path
     }
 
     func activeBranchPaths() -> [RoutePath] {
-        root.branchPaths(includingInactive: false)
+        rootPath.branchPaths(includingInactive: false)
     }
 
-    var allRoutePaths: [RoutePath] {
-        [rootPath] + root.branchPaths()
-    }
+    var modalStack: [RouteScope] { Self.modalStack(in: root) }
 
-    var modalStack: [RouteScope] { Self.modalStack(in: root.lane) }
-
-    static func modalStack(in firstLane: RouteLane) -> [RouteScope] {
-        var lane = firstLane
+    static func modalStack(in scope: RouteScope) -> [RouteScope] {
+        var current = scope
         var stack: [RouteScope] = []
-        while let modal = lane.modal {
+        while let modal = current.modal {
             stack.append(modal)
-            lane = modal.lane
+            current = modal
         }
         return stack
     }
@@ -122,74 +111,33 @@ final class RouteTree {
         let paths = activeBranchPaths()
         var retained = [root] + paths.compactMap(\.owner)
         var handledPaths = Set(paths.map(ObjectIdentifier.init))
-        var lane = root.lane
-        while let modal = lane.modal {
-            if let path = modal.owningPath, path.owner?.branchID != nil,
-               handledPaths.insert(ObjectIdentifier(path)).inserted,
+        for modal in modalStack {
+            let path = modal.path
+            if path.owner?.branchID != nil, handledPaths.insert(ObjectIdentifier(path)).inserted,
                let previous = modal.previousRouteScope {
                 retained.append(previous)
             }
-            lane = modal.lane
         }
         return UnwindPlan(retaining: retained)
     }
 
     func validateInvariants() {
-        var globallyLocatedScopes = Set<ObjectIdentifier>()
-
-        precondition(
-            rootPath.owner === root,
-            "A navigation tree's root path must be owned by that tree's root scope."
-        )
-        precondition(
-            globallyLocatedScopes.insert(ObjectIdentifier(root)).inserted,
-            "A navigation tree root cannot occupy another structural location."
-        )
-
-        for path in allRoutePaths {
-            if path !== rootPath {
-                guard let branchScope = path.owner,
-                      let branchID = branchScope.branchID,
-                      let parent = branchScope.parent
-                else {
-                    preconditionFailure("Every non-root path must be owned by a registered branch scope.")
-                }
-
-                precondition(
-                    path === branchScope.path,
-                    "A branch path must be the path owned by its branch scope."
-                )
-                precondition(
-                    parent.branchScopes[branchID] === branchScope,
-                    "A branch scope's parent registration must match its branch identity."
-                )
-                precondition(
-                    globallyLocatedScopes.insert(ObjectIdentifier(branchScope)).inserted,
-                    "A branch scope cannot occupy another structural location."
-                )
+        precondition(root.anchorTree === self && root.predecessor == nil)
+        var seen = Set<ObjectIdentifier>()
+        var pending = [root]
+        while let scope = pending.popLast() {
+            precondition(seen.insert(ObjectIdentifier(scope)).inserted, "A scope must occupy exactly one place.")
+            for key in scope.branchScopes.keys {
+                guard let branch = scope.branchScopes[key] else { preconditionFailure("Missing branch.") }
+                precondition(branch.parent === scope && branch.branchID == key, "Invalid branch ownership.")
+                pending.append(branch)
             }
-
-            for scope in path.scopes {
-                let scopeID = ObjectIdentifier(scope)
-                precondition(
-                    globallyLocatedScopes.insert(scopeID).inserted,
-                    "A route scope cannot belong to multiple structural locations."
-                )
-                precondition(
-                    scope.owningPath === path,
-                    "A route scope's owning path must match the path that contains it."
-                )
-
-                guard let declaration = scope.presentationDeclaration,
-                      declaration.presentationKind.isModal
-                else {
-                    continue
+            if let next = scope.continuation {
+                precondition(next.previousRouteScope === scope, "Invalid destination ownership.")
+                if next.presentationDeclaration?.presentationKind.isModal == true {
+                    precondition(scope.modal === next && next.modalRoot === next, "Invalid modal ownership.")
                 }
-
-                precondition(
-                    scope.previousRouteScope?.lane.modal === scope && scope.lane !== scope.previousRouteScope?.lane,
-                    "A modal occupies its presenting lane's slot and opens a child lane."
-                )
+                pending.append(next)
             }
         }
     }
@@ -205,7 +153,7 @@ extension RouteTree {
             retained.append(equivalent)
         } else if !match.declaration.presentationKind.isModal {
             retained.append(match.presentingScope)
-        } else if let previous = match.presentingScope.lane.modal?.previousRouteScope {
+        } else if let previous = match.presentingScope.modal?.previousRouteScope {
             retained.append(previous)
         }
         if match.presentationPath !== match.declaringPath,

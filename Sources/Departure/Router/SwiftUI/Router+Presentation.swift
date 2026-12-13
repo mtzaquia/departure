@@ -44,7 +44,6 @@ extension RouterEngine {
         let scope = scope ?? root
         // Establish observation before the binding closures are evaluated by SwiftUI.
         _ = tree.routePath(containing: scope)?.scopes
-        if scope !== root { _ = scope.path.scopes }
         let expectedID = routePresentation(from: scope, matching: style, hostedBy: host)?.id
         return Binding(
             get: { self.routePresentation(from: scope, matching: style, hostedBy: host) },
@@ -61,15 +60,15 @@ extension RouterEngine {
                            hostedBy hostID: RoutePresentationHostID? = nil) -> PresentedRoute? {
         guard !host.hasConflictingPresentationHosts, !isRehostingPresentation(in: host),
               hostID == nil || host.presentationHostID == hostID else { return nil }
-        if tree.routePath(containing: host) != nil {
-            if style.isModal, let modal = host.lane.modal,
+        if host.belongs(to: tree) {
+            if style.isModal, let modal = host.modal,
                modal.presentation?.nativeHost === host, modal.presentationDeclaration?.presentationKind == style {
                 if isRehostingPresentation(in: modal) { return nil }
                 if let branch = host.branchID, let parent = host.parent,
                    !parent.participates(inBranch: branch), !hasGlobalPresentation(startingAt: modal) { return nil }
                 return PresentedRoute(scope: modal)
             }
-            if !style.isModal, let scope = host.routePath.scopes.first(where: {
+            if !style.isModal, let scope = host.path.scopes.first(where: {
                 $0.attachedPresentationDeclaration(presentedBy: host, matching: style, hostedBy: hostID) != nil
             }) {
                 return PresentedRoute(scope: scope)

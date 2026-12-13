@@ -166,8 +166,8 @@ extension RouterEngine {
         var branchID: AnyHashable? {
             presentingScope.ancestry.first { $0.branchID != nil && $0.parent === declaringScope }?.branchID
         }
-        var presentationPath: RoutePath { presentingScope.routePath }
-        var declaringPath: RoutePath { declaringScope.routePath }
+        var presentationPath: RoutePath { presentingScope.path }
+        var declaringPath: RoutePath { declaringScope.path }
         var presentationHostID: RoutePresentationHostID? { presentingScope.presentationHostID }
     }
 }

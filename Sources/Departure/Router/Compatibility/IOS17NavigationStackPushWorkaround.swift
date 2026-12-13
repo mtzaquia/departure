@@ -61,7 +61,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
         let id = UUID()
         let scope: RouteScope
         let retainedScope: RouteScope
-        var routePath: RoutePath { scope.routePath }
+        var routePath: RoutePath { scope.path }
         let unwindPlan: RouteTree.UnwindPlan
         let presentationOriginID: ObjectIdentifier?
     }
@@ -76,7 +76,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
         in parentScope: RouteScope?,
         router: RouterEngine
     ) -> Bool {
-        // Observe the active position derived from X/Y/Z state when choosing a concurrent host.
+        // Observe the foreground scope when choosing a concurrent host.
         _ = router.activeRouteScopeID
         guard parentScope?.isConcurrent == true else { return true }
         return parentScope?.activeBranch == branch
@@ -201,8 +201,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
     ) -> PendingDismissal? {
         guard
             let routePath = router.tree.routePath(containing: presentationScope),
-            routePath.scopes.contains(where: { $0 === presentationScope }),
-            let retained = routePath.scope(before: presentationScope),
+            let retained = presentationScope.previousRouteScope,
             presentationScope.presentationDeclaration?.presentationKind == .push
         else {
             return nil
@@ -221,8 +220,7 @@ final class IOS17NavigationStackPushWorkaround: IOS17NavigationStackPushWorkarou
     private func isValid(_ dismissal: PendingDismissal, in router: RouterEngine) -> Bool {
         let scope = dismissal.scope
         guard router.tree.routePath(containing: scope) === dismissal.routePath,
-              dismissal.routePath.scopes.contains(where: { $0 === scope }),
-              dismissal.routePath.scope(before: scope) === dismissal.retainedScope,
+              scope.previousRouteScope === dismissal.retainedScope,
               scope.presentationDeclaration?.presentationKind == .push,
               scope.presentationOrigin.map(ObjectIdentifier.init) == dismissal.presentationOriginID
         else {

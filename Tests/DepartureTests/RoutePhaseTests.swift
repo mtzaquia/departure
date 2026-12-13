@@ -63,7 +63,7 @@ import Testing
         let home = try #require(engine.root.branchScopes[AppTab.home]?.path.last)
         let wallet = try #require(engine.root.branchScopes[AppTab.wallet]?.path.last)
         await Router(engine: engine, scope: home).present(LoginRoute())
-        let modal = try #require(home.owningPath?.last)
+        let modal = try #require(home.path.last)
         #expect(modal.route is LoginRoute)
         for scope in [home, wallet] {
             #expect(engine.routePhase(for: scope) == .inactive)

@@ -41,7 +41,7 @@ extension RouterEngine {
         let ancestry = source.ancestry
         switch selection {
         case .policy(.current):
-            return source.owningPath != nil ? source : nil
+            return source.previousRouteScope != nil ? source : nil
         case .policy(.nearestModal):
             guard let modal = ancestry.first(where: { $0.routePresentation?.declaredStyle.isModal == true }) else { return nil }
             return modal

@@ -147,7 +147,7 @@ import Testing
 
         #expect(selection.value == "second")
         #expect(engine.currentRouteScope === (wallet.path.last ?? wallet))
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
         #expect(!modal.belongs(to: engine.tree))
         #expect(!modalChild.belongs(to: engine.tree))
         #expect(home.activeLocalScope === presenter)
@@ -266,7 +266,7 @@ import Testing
 
         selection.value = "second"
         engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
-        #expect(engine.root.lane.modal == nil)
+        #expect(engine.root.modal == nil)
         #expect(engine.isNavigating)
 
         let successor = Task { await router.branch("second").present(TransactionRoute()) }
@@ -314,12 +314,12 @@ import Testing
         bind(selection, owner: owner, in: engine)
         if concurrent { await router.branch("first").present(LoginRoute()) }
         else { await router.present(SettingsRoute()) }
-        let modal = try #require(engine.root.lane.modal)
+        let modal = try #require(engine.root.modal)
 
         selection.value = "second"
         engine.synchronizeBranchSelection(ownedBy: owner, in: engine.root)
         #expect(engine.root.activeBranch == AnyHashable("second"))
-        #expect(engine.root.lane.modal === modal)
+        #expect(engine.root.modal === modal)
         #expect(engine.currentRouteScope === modal)
     }
 

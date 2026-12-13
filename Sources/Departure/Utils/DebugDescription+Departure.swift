@@ -98,12 +98,8 @@ extension RouteScope {
             return "branchScope#\(id.departureDebugDescription)"
         }
 
-        let branchDescription = isFlatScope ? "" : ", active=\(activeBranch.departureDebugDescription)"
-        return "rootScope#\(id.departureDebugDescription)\(branchDescription)"
-    }
-
-    private var isFlatScope: Bool {
-        branchContainer == nil
-        || branchScopes.keys == [activeBranch]
+        let root = "rootScope#\(id.departureDebugDescription)"
+        guard let activeBranch, branchScopes.keys != [activeBranch] else { return root }
+        return "\(root), active=\(activeBranch.departureDebugDescription)"
     }
 }

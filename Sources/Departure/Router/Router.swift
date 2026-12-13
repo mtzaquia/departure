@@ -203,7 +203,7 @@ final class RouteRequestOrigin: Equatable {
     func targeting(_ branch: AnyHashable, in tree: RouteTree?) -> RouteRequestOrigin? {
         guard let scope, let tree, scope.belongs(to: tree) else { return nil }
         if branches.isEmpty {
-            let owner = scope.ancestry.first { $0.branchContainer != nil }
+            let owner = scope.ancestry.first { $0.activeBranch != nil }
             return RouteRequestOrigin(scope: owner ?? scope, branches: [branch], capturedBranchContainer: owner != nil)
         }
         return RouteRequestOrigin(scope: scope, branches: branches + [branch],
@@ -223,7 +223,7 @@ extension RouteRequestOrigin {
 
         // Branch handles already capture their container at creation. Losing
         // that container must not redirect a stored handle to an ancestor.
-        guard capturedBranchContainer, scope.branchContainer != nil else {
+        guard capturedBranchContainer, scope.activeBranch != nil else {
             return .missingBranch(.branchContainerMissing(branch: firstBranch, source: scope))
         }
         var container = scope
@@ -234,7 +234,7 @@ extension RouteRequestOrigin {
             if index == branches.count - 1 { return .resolved(child.activeLocalScope) }
             // Stay at the next container instead of following its selected branch
             // into a destination that no longer owns the nested branch map.
-            container = child.path.scopes.reversed().first { $0.branchContainer != nil } ?? child
+            container = child.path.scopes.reversed().first { $0.activeBranch != nil } ?? child
         }
         return .inactive
     }

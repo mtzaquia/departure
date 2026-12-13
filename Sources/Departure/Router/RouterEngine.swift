@@ -157,7 +157,7 @@ extension RouterEngine {
     }
 
     func synchronizeBranchSelection(ownedBy owner: RoutePresentationHostID, in scope: RouteScope, restoring: Bool = false) {
-        guard scope.branchContainer != nil, tree.routePath(containing: scope) != nil else { return }
+        guard scope.activeBranch != nil, scope.belongs(to: tree) else { return }
         guard !restoring, let selection = scope.branchSelection(ownedBy: owner) else {
             scope.restoreBranchSelection()
             return
