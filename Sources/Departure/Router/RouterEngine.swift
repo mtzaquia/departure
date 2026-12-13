@@ -160,7 +160,7 @@ extension RouterEngine {
         }
         let (_, dismissal) = commitBranchSelection(selection.value(), in: scope, writesBinding: false)
         if let dismissal {
-            Task { await performPlannedUnwind(dismissal) }
+            Task { await completeRemoval(dismissal) }
         }
     }
 

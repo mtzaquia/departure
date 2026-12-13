@@ -74,9 +74,8 @@ extension RouterEngine {
                 return PresentedRoute(scope: scope)
             }
         }
-        guard host !== root, let outgoing = outgoingPresentation(for: PresentationKey(host, style)),
-              outgoing.retainsBinding else { return nil }
-        return outgoing.presentation
+        guard host !== root, case .retain(let route) = outgoingPresentation(for: PresentationKey(host, style)) else { return nil }
+        return route
     }
 
     private func isRehostingPresentation(in scope: RouteScope) -> Bool {
@@ -89,7 +88,7 @@ extension RouterEngine {
     func pushPresentationDismissalDisablesAnimations(from scope: RouteScope?, hostedBy hostID: RouteScopeAttachment.ID? = nil) -> Bool {
         let scope = scope ?? root
         guard hostID == nil || scope.presentationHostID == hostID else { return false }
-        return outgoingPresentation(for: PresentationKey(scope, .push))?.disablesAnimation == true
+        return outgoingPresentation(for: PresentationKey(scope, .push)) == .disablePushAnimation
     }
 
     /// Reconciles the exact occurrence removed by its native owner. Destination views
@@ -100,7 +99,7 @@ extension RouterEngine {
         // If a lower native dismissal is entering its handler, callbacks from
         // the hierarchy being replaced do not dismiss its surviving globals.
         if navigationOperations.contains(where: { operation in
-            guard let plan = operation.uncommittedUnwind, let global = plan.survivingGlobal,
+            guard let plan = operation.pendingNativeDismissal, let global = plan.survivingGlobal,
                   global.presentation?.nativeHost !== nativeHostForSurvivingGlobal(in: plan) else { return false }
             return scope.ancestry.contains { $0 === global }
         }) { return }

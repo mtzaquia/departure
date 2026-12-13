@@ -23,31 +23,6 @@
 import Foundation
 
 extension RouterEngine {
-    @discardableResult
-    func unwindPrevious(from sourceScope: RouteScope, payload: Any? = nil) async -> Bool {
-        log.departureDebug(.unwindPreviousRequested)
-
-        guard sourceScope.belongs(to: tree) else { return false }
-        guard let retained = sourceScope.previousRouteScope else {
-            log.departureDebug(.unwindSkippedNoRoute)
-            return false
-        }
-
-        let plan = RouteTree.UnwindPlan(retaining: [retained])
-        guard plan.removedScopes.isEmpty == false else {
-            log.departureDebug(.unwindSkippedNoRoute)
-            return false
-        }
-
-        log.departureDebug(.unwindAccepted(
-            keepThrough: retained,
-            removing: plan.removedScopes.count
-        ))
-
-        return await performPlannedUnwind(beginNavigationOperation(plan: plan),
-            notifying: sourceScope, payload: payload, in: retained, logsCompletion: true)
-    }
-
     func appendRoute(_ route: any Route, after match: ResolvedRouteTarget,
                      request: PresentationRequest) async -> RouteScope? {
         guard match.presentingScope.belongs(to: tree), !match.presentingScope.hasConflictingPresentationHosts,
@@ -80,14 +55,22 @@ extension RouterEngine {
                   $0.presentationDeclaration?.presentationKind == .push
               }) else { return true }
 
-        let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [replacing]))
-        commitNavigationOperation(operation, preservesModalPresentationBindings: false)
-        if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
-            releasePresentationAdmission(request)
-        }
-        await waitForNavigationOperation(operation)
-        finishNavigationOperation(operation)
+        let plan = RouteTree.UnwindPlan(retaining: [replacing], reason: .presentation)
+        let operation = beginNavigationOperation(plan: plan)
+        await removeForPresentation(operation, request: request)
         return await canResumePresentation(request)
+    }
+
+    /// The matched presenter owns the continuation even when the caller
+    /// itself leaves during crawlback. Only an insertion needs a pending slot.
+    private func removeForPresentation(_ operation: NavigationOperation, request: PresentationRequest) async {
+        defer { finishNavigationOperation(operation) }
+        commitNavigationOperation(operation)
+        guard operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) else { return }
+        if operation.presentation != nil { replacePendingPresentation(operation) }
+        releasePresentationAdmission(request)
+        await waitForNavigationOperation(operation)
+        takePendingPresentation(operation)
     }
 
     private func commitPresentation(
@@ -98,14 +81,7 @@ extension RouterEngine {
     ) async -> RouteScope? {
         let operation = beginNavigationOperation(plan: plan, presentation: .init(route: route, match: match))
         return await withTaskCancellationHandler {
-            commitNavigationOperation(operation, preservesModalPresentationBindings: false)
-            if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) {
-                replacePendingPresentation(operation)
-                releasePresentationAdmission(request)
-                await waitForNavigationOperation(operation, releasesAfterModal: true)
-                takePendingPresentation(operation)
-            }
-            finishNavigationOperation(operation)
+            await removeForPresentation(operation, request: request)
             // Host arrival may have already inserted the destination during teardown.
             if operation.presentation != nil {
                 if await canResumePresentation(request) {
@@ -154,8 +130,8 @@ extension RouterEngine {
             if let current = destination.route { log.departureDebug(.routeNoOpEquivalent(route: route, currentRoute: current)) }
         } else {
             let operation = beginNavigationOperation(plan: plan)
-            commitNavigationOperation(operation, preservesModalPresentationBindings: false)
-            await performPlannedUnwind(operation)
+            commitNavigationOperation(operation)
+            await completeRemoval(operation)
         }
         return destination.belongs(to: tree) && !Task.isCancelled ? destination : nil
     }
@@ -196,7 +172,7 @@ extension RouterEngine {
 
         guard let dismissal else { return didActivate }
         if let request { releasePresentationAdmission(request) }
-        await performPlannedUnwind(dismissal)
+        await completeRemoval(dismissal)
         if let request, !(await canResumePresentation(request)) { return false }
         return !Task.isCancelled && scope.belongs(to: tree) && scope.activeBranch == branchID
     }
@@ -225,7 +201,7 @@ extension RouterEngine {
 
     private func beginBranchModalDismissal(_ modal: RouteScope) -> NavigationOperation? {
         guard let retained = modal.previousRouteScope else { return nil }
-        let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [retained]))
+        let operation = beginNavigationOperation(plan: RouteTree.UnwindPlan(retaining: [retained], reason: .branchChange))
         commitNavigationOperation(operation)
         if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) { return operation }
         finishNavigationOperation(operation)
@@ -447,62 +423,19 @@ extension RouterEngine {
         }
     }
 
-    /// Every unwind shares notification, commit, native completion and coordinator release.
-    /// Already-committed operations still complete when their requesting task is cancelled.
-    @discardableResult
-    func performPlannedUnwind(
-        _ operation: NavigationOperation,
-        notifying source: RouteScope? = nil,
-        payload: Any? = nil,
-        in targetScope: RouteScope? = nil,
-        registeredDelivery: RouteScope.UnwindHandlerDelivery? = nil,
-        nativeDismissalGeneration: Int? = nil,
-        logsCompletion: Bool = false
-    ) async -> Bool {
+    /// Once the graph changes, caller cancellation cannot skip native teardown.
+    func completeRemoval(_ operation: NavigationOperation) async {
         defer { finishNavigationOperation(operation) }
-        if operation.uncommittedUnwind != nil {
-            guard let source, nativeDismissalGeneration != nil || (!Task.isCancelled && source.belongs(to: tree)) else {
-                return false
-            }
-            let delivery: RouteScope.UnwindHandlerDelivery?
-            let warning: DepartureWarningEvent?
-            if let registeredDelivery {
-                delivery = registeredDelivery
-                warning = nil
-            } else {
-                (delivery, warning) = beginUnwindHandlerDelivery(for: source, payload: payload,
-                    in: targetScope, removing: operation.removedScopes)
-            }
-            defer {
-                if let delivery { source.releaseUnwindHandlerDelivery(delivery) }
-            }
-            if let delivery { await delivery.entry.value }
-            // A native callback can outlive the route or native host it came from.
-            // Recompute the removal from the exact live occurrence after notification.
-            if let nativeDismissalGeneration {
-                guard source.nativePresentationGeneration == nativeDismissalGeneration,
-                      source.belongs(to: tree), let landing = source.previousRouteScope else { return false }
-                commitNavigationOperation(operation, updatedUnwindPlan: nativeDismissalPlan(for: source, retaining: landing))
-            } else {
-                guard !Task.isCancelled && source.belongs(to: tree) else { return false }
-                commitNavigationOperation(operation)
-            }
-            if let warning, !source.belongs(to: tree) { log.departureWarning(warning) }
-        }
         await waitForNavigationOperation(operation)
         await dismissInactiveBranchModal()
-        if logsCompletion {
-            log.departureDebug(.unwindCompleted(path: tree.currentRoutePath.departureDebugPathDescription))
-        }
-        return true
     }
 
     /// Capture outgoing projections before cutting their owning edges in the live tree.
-    func commitNavigationOperation(_ operation: NavigationOperation, preservesModalPresentationBindings: Bool = true,
+    func commitNavigationOperation(_ operation: NavigationOperation,
                                    updatedUnwindPlan: RouteTree.UnwindPlan? = nil) {
         guard let plan = operation.commit(updatedUnwindPlan: updatedUnwindPlan) else { return }
-        let outgoing = outgoingPresentations(for: plan, preservesModalPresentationBindings: preservesModalPresentationBindings)
-        if outgoing.values.contains(where: { $0.retainsBinding || $0.disablesAnimation }) {
+        let outgoing = outgoingPresentations(for: plan)
+        if outgoing.values.contains(where: { $0 != .standard }) {
             operation.outgoing = outgoing
         }
         let nativeHost = nativeHostForSurvivingGlobal(in: plan)
@@ -516,9 +449,9 @@ extension RouterEngine {
         applyUnwindPlan(plan, hostingGlobalAt: nativeHost)
     }
 
-    func waitForNavigationOperation(_ operation: NavigationOperation, releasesAfterModal: Bool = false) async {
+    private func waitForNavigationOperation(_ operation: NavigationOperation) async {
         defer { operation.outgoing = [:] }
-        if releasesAfterModal, !operation.outgoing.isEmpty {
+        if isPendingPresentation(operation), !operation.outgoing.isEmpty {
             let modals = operation.removedScopes.filter { $0.isAwaitingPresentationEnd && $0.presentationDeclaration?.presentationKind.isModal == true }
             if !modals.isEmpty {
                 await waitForPresentationsToEnd(modals)
@@ -529,10 +462,7 @@ extension RouterEngine {
         await waitForPresentationsToEnd(operation.removedScopes)
     }
 
-    func outgoingPresentations(
-        for plan: RouteTree.UnwindPlan,
-        preservesModalPresentationBindings: Bool = true
-    ) -> [PresentationKey: NavigationOperation.Outgoing] {
+    private func outgoingPresentations(for plan: RouteTree.UnwindPlan) -> [PresentationKey: NavigationOperation.Outgoing] {
         // A departing modal tears down its nested NavigationStack as part of the same
         // transition. Keep that stack bound until the modal has left. For a push-only unwind,
         // every binding clears together, but only the outermost removed push animates so SwiftUI
@@ -552,62 +482,23 @@ extension RouterEngine {
                 guard let host = scope.presentation?.nativeHost, let declaration = scope.presentationDeclaration else { continue }
                 let key = PresentationKey(host, declaration.presentationKind)
                 guard presentations[key] == nil else { continue }
-                let retainsBinding = containsDepartingModal && isDeparting(host)
-                    && (!declaration.presentationKind.isModal || preservesModalPresentationBindings)
-                presentations[key] = .init(
-                    presentation: .init(scope: scope),
-                    retainsBinding: retainsBinding,
-                    disablesAnimation: !containsDepartingModal && declaration.presentationKind == .push
-                        && (!animatesFirstPush || scope !== path.scopes.first))
+                if containsDepartingModal, isDeparting(host),
+                   !declaration.presentationKind.isModal || plan.keepsModalBindings {
+                    presentations[key] = .retain(.init(scope: scope))
+                } else if !containsDepartingModal, declaration.presentationKind == .push,
+                          !animatesFirstPush || scope !== path.scopes.first {
+                    presentations[key] = .disablePushAnimation
+                } else {
+                    presentations[key] = .standard
+                }
             }
         }
         return presentations
     }
 
-    func beginUnwindHandlerDelivery(
-        for sourceScope: RouteScope,
-        payload: Any?,
-        in targetScope: RouteScope?,
-        removing removedScopes: [RouteScope]
-    ) -> (delivery: RouteScope.UnwindHandlerDelivery?, warning: DepartureWarningEvent?) {
-        let removed = Set(removedScopes.map(ObjectIdentifier.init))
-        guard let sourceRoute = sourceScope.route, removed.contains(ObjectIdentifier(sourceScope)),
-              sourceScope.belongs(to: tree), let targetScope, targetScope.belongs(to: tree) else { return (nil, nil) }
-
-        let routeType = type(of: sourceRoute)
-        let match: RouteScope.UnwindHandlerMatch
-        switch targetScope.firstUnwindHandlerBinding(for: routeType, payload: payload, in: tree, excluding: removed) {
-        case let .declared(value): match = value
-        case .conflict: return (nil, nil)
-        case nil:
-            return (nil, payload.map { .unwindPayloadUnhandled(routeType: routeType, payloadType: type(of: $0)) })
-        }
-
-        let key = RouteScope.UnwindHandlerDelivery.Key(receiver: ObjectIdentifier(match.scope), hook: match.identity)
-        if let delivery = sourceScope.unwindHandlerDeliveries[key] {
-            delivery.participants += 1
-            return (delivery, nil)
-        }
-
-        let entry = Task { @MainActor [weak sourceScope] in
-            await withCheckedContinuation { started in
-                Task { @MainActor [weak sourceScope] in
-                    // The callback enters before the entry task resumes. Every
-                    // unwind sharing this delivery waits for that same boundary.
-                    started.resume()
-                    guard sourceScope?.belongs(to: self.tree) == true, match.scope.belongs(to: self.tree) else { return }
-                    await match.handler.invoke(sourceRoute, payload, match.scope.id)
-                }
-            }
-        }
-        let delivery = RouteScope.UnwindHandlerDelivery(key: key, entry: entry)
-        sourceScope.unwindHandlerDeliveries[key] = delivery
-        return (delivery, nil)
-    }
-
-    func beginNavigationOperation(plan: RouteTree.UnwindPlan? = nil,
+    func beginNavigationOperation(plan: RouteTree.UnwindPlan = .init(),
         presentation: NavigationOperation.Presentation? = nil) -> NavigationOperation {
-        let operation = NavigationOperation(plan: plan ?? RouteTree.UnwindPlan(), presentation: presentation)
+        let operation = NavigationOperation(plan: plan, presentation: presentation)
         navigationOperations.append(operation)
         return operation
     }
@@ -645,7 +536,7 @@ extension RouterEngine {
     }
 
     func nativeDismissalPlan(for source: RouteScope, retaining landing: RouteScope) -> RouteTree.UnwindPlan {
-        RouteTree.UnwindPlan(retaining: [landing], preservingGlobalsAbove: source)
+        RouteTree.UnwindPlan(retaining: [landing], reason: .nativeDismissal(of: source))
     }
 
     func nativeHostForSurvivingGlobal(in plan: RouteTree.UnwindPlan) -> RouteScope? {
@@ -654,53 +545,4 @@ extension RouterEngine {
            landing.ancestry.contains(where: { $0 === host }) { return host }
         return landing.globalModalHost
     }
-
-    func performPresentationDismissalUnwind(for sourceScope: RouteScope) {
-        guard let targetScope = sourceScope.previousRouteScope else { return }
-        let plan = nativeDismissalPlan(for: sourceScope, retaining: targetScope)
-        guard !plan.removedScopes.isEmpty else { return }
-        let operation = beginNavigationOperation(plan: plan)
-        // Register before scheduling so an overlapping explicit unwind can
-        // finish its own commit decision without releasing the shared entry.
-        let (delivery, _) = beginUnwindHandlerDelivery(for: sourceScope, payload: nil, in: targetScope,
-            removing: operation.removedScopes)
-        if delivery == nil { commitNavigationOperation(operation) }
-        let generation = sourceScope.nativePresentationGeneration
-        Task { @MainActor in
-            await performPlannedUnwind(operation, notifying: sourceScope, registeredDelivery: delivery,
-                nativeDismissalGeneration: generation, logsCompletion: delivery != nil)
-        }
-    }
-
-}
-
-extension RouteScope {
-    func releaseUnwindHandlerDelivery(_ delivery: UnwindHandlerDelivery) {
-        delivery.participants -= 1
-        if delivery.participants == 0 { unwindHandlerDeliveries[delivery.key] = nil }
-    }
-}
-
-private extension RouteScope {
-    struct UnwindHandlerMatch {
-        let handler: AnyUnwindHandler
-        let scope: RouteScope
-        let identity: HookDeclarationIdentity
-    }
-
-    func firstUnwindHandlerBinding(for routeType: any Route.Type, payload: Any?, in tree: RouteTree,
-                                  excluding removed: Set<ObjectIdentifier>) -> DeclarationBinding<UnwindHandlerMatch>? {
-        guard belongs(to: tree) else { return nil }
-        for currentScope in ancestry {
-            if !removed.contains(ObjectIdentifier(currentScope)),
-               let binding = currentScope.unwindHandlerBinding(for: routeType, payload: payload, in: tree) {
-                guard let declaration = binding.declaration,
-                      let handler = declaration.unwindHandler(for: routeType) else { return .conflict }
-                return .declared(UnwindHandlerMatch(handler: handler, scope: currentScope, identity: declaration.identity))
-            }
-        }
-
-        return nil
-    }
-
 }

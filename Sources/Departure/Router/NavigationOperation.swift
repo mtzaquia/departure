@@ -32,10 +32,10 @@ extension RouterEngine {
             let match: ResolvedRouteTarget
         }
 
-        struct Outgoing {
-            let presentation: PresentedRoute
-            let retainsBinding: Bool
-            let disablesAnimation: Bool
+        enum Outgoing: Equatable {
+            case standard
+            case retain(PresentedRoute)
+            case disablePushAnimation
         }
 
         private enum Removal {
@@ -65,8 +65,8 @@ extension RouterEngine {
             insertion = .pending(presentation)
         }
 
-        var uncommittedUnwind: RouteTree.UnwindPlan? {
-            guard case .planned(let plan) = removal, presentation == nil else { return nil }
+        var pendingNativeDismissal: RouteTree.UnwindPlan? {
+            guard case .planned(let plan) = removal, case .nativeDismissal = plan.reason else { return nil }
             return plan
         }
 

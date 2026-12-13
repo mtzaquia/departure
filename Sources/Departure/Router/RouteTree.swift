@@ -27,12 +27,29 @@ final class RouteTree {
     }
 
     struct UnwindPlan {
+        enum Reason {
+            case unwind
+            case nativeDismissal(of: RouteScope)
+            case presentation
+            case branchChange
+        }
+
+        let reason: Reason
         let removedScopes: [RouteScope]
         let retainedScopes: [RouteScope]
         let preservedPaths: [PreservedRoutePath]
         let survivingGlobal: RouteScope?
 
-        init(retaining scopes: [RouteScope] = [], preservingGlobalsAbove source: RouteScope? = nil) {
+        /// A successor needs the old modal binding cleared immediately.
+        var keepsModalBindings: Bool {
+            switch reason {
+            case .presentation: false
+            case .unwind, .nativeDismissal, .branchChange: true
+            }
+        }
+
+        init(retaining scopes: [RouteScope] = [], reason: Reason = .unwind) {
+            self.reason = reason
             // Cutting a continuation removes everything below that edge. A branch
             // rooted at the cut itself survives, so it can still need its own cut.
             let cuts = Set(scopes.map(ObjectIdentifier.init))
@@ -52,10 +69,13 @@ final class RouteTree {
                         PreservedRoutePath(routePath: $0, scopes: $0.scopes)
                     }
             }
-            let global = source.flatMap { source in
-                outgoingPaths.lazy.flatMap(\.scopes).first {
+            let global: RouteScope?
+            if case .nativeDismissal(let source) = reason {
+                global = outgoingPaths.lazy.flatMap(\.scopes).first {
                     $0 !== source && $0.presentationDeclaration?.isGlobal == true
                 }
+            } else {
+                global = nil
             }
             survivingGlobal = global
             self.preservedPaths = outgoingPaths.compactMap { path in
@@ -164,6 +184,6 @@ extension RouteTree {
             // Navigation on the separate branch path can proceed underneath it.
             retained.append(match.declaringScope)
         }
-        return UnwindPlan(retaining: retained)
+        return UnwindPlan(retaining: retained, reason: .presentation)
     }
 }

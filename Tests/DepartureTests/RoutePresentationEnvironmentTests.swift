@@ -91,6 +91,10 @@ struct RoutePresentationEnvironmentTests {
         try #require(await waitUntil { recorder.matches("second", style: .push, withinSheet: true) })
 
         #if canImport(UIKit)
+        // On iOS 17 both screens can receive environment updates during a push.
+        // Exercise the offscreen case only once the first screen has disappeared.
+        try #require(await waitUntil { recorder.visible.contains("second") && !recorder.visible.contains("first") })
+
         // Change the presenter's traits while retaining the same sheet and pushes.
         // The presented sheet may have compact content even when its presenter is regular.
         let sheetScope = try #require(owner.engine.tree.rootPath.first)
@@ -112,11 +116,12 @@ struct RoutePresentationEnvironmentTests {
         #expect(owner.engine.tree.rootPath.first === sheetScope)
         #expect(owner.engine.tree.rootPath.last === pushedScope)
 
-        // Offscreen NavigationStack destinations defer their view callbacks.
-        // Once revealed, the retained first screen must read the current value.
+        // A cached reading can already match before the pop finishes. Verify
+        // the retained first screen is visible before changing traits again.
         host.controller.traitOverrides.horizontalSizeClass = .compact
         try #require(await waitUntil { recorder.matches("second", style: .push, withinSheet: false) })
         #expect(await owner.current.unwind(.current))
+        try #require(await waitUntil { recorder.visible.contains("first") && !recorder.visible.contains("second") })
         try #require(await waitUntil { recorder.matches("first", style: .push, withinSheet: false) })
         host.controller.traitOverrides.horizontalSizeClass = .regular
         try #require(await waitUntil { recorder.matches("first", style: .push, withinSheet: true) })
@@ -199,6 +204,7 @@ private struct PresentationProbeModifier: ViewModifier {
 }
 
 @MainActor private final class PresentationRecorder {
+    var visible = Set<String>()
     var views: [String: PresentationReading] = [:]
     var contexts: [String: PresentationReading] = [:]
 
@@ -219,6 +225,8 @@ private struct PresentationReader: View {
     var body: some View {
         Text(name)
             .frame(minWidth: 200, minHeight: 150)
+            .onAppear { recorder.visible.insert(name) }
+            .onDisappear { recorder.visible.remove(name) }
             .onChange(of: PresentationReading(environment), initial: true) { _, value in recorder.views[name] = value }
             .onChange(of: context, initial: true) { _, value in recorder.contexts[name] = value }
     }

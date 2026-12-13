@@ -1,5 +1,7 @@
 # Unwinding
 
+To open a sibling destination, call `await router.present(...)` directly. Departure can [crawl back to the enclosing declaration](routing.md#present-a-sibling-by-crawling-back) and present the destination in one request. Use an explicit unwind when you want to dismiss a flow or return a value.
+
 Use `@UnwindRoute` to read a captured action, or call `router.unwind` to choose a boundary when issuing a command. Both accept `Router.UnwindTarget`:
 
 ```swift
@@ -17,8 +19,6 @@ await router.unwind(.nearestModal)
 
 Modal and route-type lookup follow the captured source's navigation ancestry. Use `.nearestModal` to dismiss a sheet or cover from the root of a column inside it.
 
-A global route's captured action stays valid across exclusive branch switches and native dismissals beneath it. After a native dismissal, its result is routed from the new landing scope. An explicit ancestor unwind or `resetToRoot()` can remove the global and its descendants. The permanent application root cannot be dismissed.
-
 `unwind` returns whether the request was accepted and finishes after native teardown. Await it before continuing a flow. If the unwind removes the requesting destination, obtain a fresh router from the owning `RootRouter` for the next presentation:
 
 ```swift
@@ -26,6 +26,20 @@ if await router.unwind(from: SettingsRoute.self) {
   await rootRouter.current.present(LoginRoute())
 }
 ```
+
+## What happens when a route leaves?
+
+Suppose Settings is a sheet with a global Login above it. The reason Settings leaves determines whether its handler runs and whether Login stays open.
+
+| What removes Settings? | Which handler can run? | What happens to Login? |
+| --- | --- | --- |
+| An explicit unwind of Settings | Settings’ handler | Leaves with Settings |
+| `resetToRoot()` | The requesting route’s handler if that route leaves | Leaves with all global routes |
+| SwiftUI dismisses Settings | Settings’ payload-free handler | Stays open on a surviving host |
+| `present` removes Settings to reach a sibling, reuse a route or replace a destination | None | Leaves if it belongs to the removed flow |
+| Switching exclusive branches | None | Stays open. Settings waits to dismiss while it hosts Login. |
+
+When Login survives, its captured unwind action stays valid. After a native dismissal beneath it, Login returns its result through its new ancestry. The permanent application root always survives.
 
 ## Dismiss from a route
 
@@ -103,9 +117,7 @@ Pass a payload with an unwind and receive it with a typed handler.
 await unwindRoute(payload: SaveResult.saved)
 ```
 
-SwiftUI’s `dismiss()` follows the same payload-free unwind path and triggers a matching handler.
-
-Handlers report explicit unwind or dismissal requests, including native Back. A native dismissal beneath a global reports the dismissed destination and keeps the global available to deliver its own result later. Presenting a route does not notify handlers, even when finding its declaration, reusing an equal destination, or replacing a presentation removes existing destinations. The automatic dismissal of a branch's modal after deselection also leaves handlers uncalled.
+SwiftUI’s `dismiss()`, native Back and a swipe to dismiss can all trigger a payload-free handler. See [what happens when a route leaves](#what-happens-when-a-route-leaves) for the other ways a route can leave.
 
 Native and explicit unwinds enter the matching handler before committing the path change, while the outgoing source is still live. If the handler suspends to do asynchronous work, the unwind can finish before that work completes. A presentation requested by the handler waits for unwind completion, then checks whether its captured source is still live and whether the route has an eligible declaration.
 
