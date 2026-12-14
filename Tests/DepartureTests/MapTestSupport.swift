@@ -82,7 +82,7 @@ extension RouteScope {
 
 @MainActor
 extension RouterEngine {
-    var pendingRoute: (any Route)? { pendingPresentation?.presentation?.route ?? waitingRequest?.route }
+    var pendingRoute: (any Route)? { pendingPresentation?.route ?? waitingRequest?.route }
 
     var isPresentationRequestInProgress: Bool {
         presentationAdmission != nil || acceptedPresentationRequest != nil || waitingRequest != nil

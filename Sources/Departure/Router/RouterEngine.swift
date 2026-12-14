@@ -42,7 +42,7 @@ final class RouterEngine: Identifiable, Equatable {
     @ObservationIgnored var presentationAdmission: PresentationRequest?
     @ObservationIgnored var waitingRequest: PresentationRequest?
     var acceptedPresentationRequest: PresentationRequest?
-    @ObservationIgnored var pendingPresentation: NavigationOperation?
+    @ObservationIgnored var pendingPresentation: PendingPresentation?
 
     /// Operations retain their outgoing projections until native teardown completes.
     var navigationOperations: [NavigationOperation] = []

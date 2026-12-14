@@ -1,6 +1,15 @@
 # Navigation operations
 
-This document records the earlier design. See [Routing](../routing.md#present-a-sibling-by-crawling-back) for the current behavior. A waiting request needs a live caller. Once accepted, a push can remove the caller and continue from the matched presenter. The operation tracks removal and insertion separately and returns when both finish.
+## Current implementation
+
+A waiting request needs a live caller. Once accepted, a push can remove the caller and continue from the matched presenter. See [Present a sibling by crawling back](../routing.md#present-a-sibling-by-crawling-back).
+
+- A [`NavigationOperation`](../../Sources/Departure/Router/NavigationOperation.swift) owns the outgoing views until native teardown finishes. A push with nothing to remove skips this step.
+- A `PendingPresentation` identifies the destination and its presenter. An early host callback can insert the destination while the caller still awaits teardown. If a newly selected branch needs more time to mount, only that presentation waits for its host.
+
+The [presenting task](../../Sources/Departure/Router/Router+Navigation.swift) returns after both steps finish. Cancelling a pending insertion leaves committed removal intact.
+
+## Original design
 
 Status: implemented on `zaquia/predefined-route-maps`; latest admission correction on 2026-10-13.
 

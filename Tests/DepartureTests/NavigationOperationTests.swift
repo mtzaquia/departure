@@ -5,38 +5,75 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct NavigationOperationTests {
-    @Test(arguments: [false, true], [false, true])
-    func completionWaitsForBothTeardownAndInsertion(teardownFirst: Bool, discard: Bool) async throws {
+    @Test func aSimplePushDoesNotStartTeardown() async {
         let engine = RouterEngine(routes: RootRouteMap { testPush(destination(SettingsRoute.self)) })
-        let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
-        let operation = RouterEngine.NavigationOperation(
-            plan: RouteTree.UnwindPlan(), presentation: .init(route: SettingsRoute(), match: match)
-        )
-        let visit = RouteScope(id: "new", route: SettingsRoute())
-        #expect(operation.commit() != nil)
-        #expect(operation.commit() == nil)
-        var started = false, completed = false
-        let caller = Task {
-            started = true
-            let result = await operation.waitForPresentation()
-            completed = true
-            return result
+        withObservationTracking {
+            #expect(!engine.isNavigating)
+        } onChange: {
+            Issue.record("An insertion with no outgoing views started a removal.")
         }
-        for _ in 0..<1000 where !started { await Task.yield() }
-        try #require(started)
-        if teardownFirst { operation.finishTeardown() }
-        else { operation.completePresentation(at: discard ? nil : visit) }
-        await Task.yield()
-        #expect(!completed)
-        if teardownFirst { operation.completePresentation(at: discard ? nil : visit) }
-        else { operation.finishTeardown() }
+        await engine.present(SettingsRoute())
+        #expect(engine.currentRouteScope.route is SettingsRoute)
+    }
 
-        // A late host callback or cancellation cannot change the first result.
-        operation.completePresentation(at: visit)
-        operation.discardPresentation()
+    @Test func removalCommitsOnlyOnce() {
+        let operation = RouterEngine.NavigationOperation(plan: .init())
+        #expect(operation.commit() != nil)
+        #expect(operation.commit(updatedUnwindPlan: .init()) == nil)
         operation.finishTeardown()
-        #expect(await caller.value === (discard ? nil : visit))
-        #expect(await operation.waitForPresentation() === (discard ? nil : visit))
+        #expect(operation.commit() == nil)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func presentationWaitsForTeardownAndInsertion(teardownFirst: Bool, discard: Bool) async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("first") {}
+                Branch("second") {
+                    testPush(destination(HomeDetailRoute.self))
+                    testPush(destination(SettingsRoute.self))
+                }
+            }
+        })
+        let branch = try #require(engine.root.branchScopes["second"])
+        await engine.present(HomeDetailRoute())
+        let outgoing = try #require(branch.path.last)
+        if teardownFirst { #expect(await engine.activateBranch("first", in: engine.root)) }
+        engine.routeScopeDidInstallInView(engine.root)
+        engine.routeScopeDidInstallInView(outgoing)
+        defer { engine.routeScopeDidLeaveView(outgoing) }
+        var returned = false
+        let caller = Task {
+            defer { returned = true }
+            return await engine.requestRouteWhenReady(SettingsRoute(), origin: RouteRequestOrigin(scope: engine.root))
+        }
+        defer { caller.cancel() }
+        for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
+        let pending = try #require(engine.pendingPresentation)
+        if teardownFirst {
+            engine.routeScopeDidLeaveView(outgoing)
+            for _ in 0..<1000 where !pending.isWaitingForHost { await Task.yield() }
+            try #require(pending.isWaitingForHost)
+            #expect(!engine.isNavigating)
+            #expect(!returned)
+        }
+        engine.routeScopeDidInstallInView(branch)
+        if discard { engine.replacePendingPresentation(nil) }
+        else { engine.resumePendingPresentation(pending) }
+        if !teardownFirst {
+            await Task.yield()
+            #expect(engine.isNavigating)
+            #expect(!returned)
+            engine.routeScopeDidLeaveView(outgoing)
+        }
+
+        let result = await caller.value
+        #expect(returned)
+        #expect(!engine.isNavigating)
+        #expect(engine.pendingPresentation == nil)
+        engine.resumePendingPresentation(pending)
+        #expect(branch.path.count == (discard ? 0 : 1))
+        #expect(result === branch.path.last)
     }
 
     @Test(arguments: [false, true])
@@ -46,12 +83,12 @@ struct NavigationOperationTests {
         })
         let branch = try #require(engine.root.branchScopes["host"])
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
-        let operation = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
-        engine.replacePendingPresentation(operation)
+        let presentation = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
+        engine.replacePendingPresentation(presentation)
         var started = false, completed = false
         let caller = Task {
             started = true
-            let destination = await operation.waitForPresentation()
+            let destination = await presentation.result()
             completed = true
             return destination
         }
@@ -63,7 +100,7 @@ struct NavigationOperationTests {
         #expect(completed)
         #expect(presentedScope === (insert ? branch.path.last : nil))
         #expect(branch.path.count == (insert ? 1 : 0))
-        engine.resumePendingPresentation(operation)
+        engine.resumePendingPresentation(presentation)
         #expect(branch.path.count == (insert ? 1 : 0))
         #expect(engine.pendingRoute == nil)
     }
@@ -74,17 +111,17 @@ struct NavigationOperationTests {
         })
         let branch = try #require(engine.root.branchScopes["tab"])
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
-        let first = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
-        let next = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
+        let first = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
+        let next = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
         engine.replacePendingPresentation(first)
         engine.replacePendingPresentation(next)
         engine.resumePendingPresentation(first)
         #expect(branch.path.isEmpty)
         #expect(engine.pendingPresentation === next)
-        #expect(await first.waitForPresentation() == nil)
+        #expect(await first.result() == nil)
 
         engine.resumePendingPresentation(next)
-        #expect(await next.waitForPresentation() === branch.path.last)
+        #expect(await next.result() === branch.path.last)
         #expect(branch.path.count == 1)
     }
 

@@ -25,11 +25,11 @@ struct RouteRequestCompletionTests {
         let request = Task { await engine.requestRouteWhenReady(SettingsRoute(), origin: origin) }
         defer { request.cancel() }
         for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingPresentation)
+        let presentation = try #require(engine.pendingPresentation)
         // SwiftUI can refresh the tab while its previous push is still popping.
         engine.routeScopeDidInstallInView(branch)
-        engine.resumePendingPresentation(operation)
-        #expect(engine.pendingPresentation === operation)
+        engine.resumePendingPresentation(presentation)
+        #expect(engine.pendingPresentation === presentation)
         #expect(branch.path.isEmpty)
         #expect(engine.root.activeBranch == AnyHashable("first"))
         engine.routeScopeDidLeaveView(outgoing)
@@ -53,17 +53,17 @@ struct RouteRequestCompletionTests {
         await engine.present(HomeDetailRoute())
         let detail = try #require(branch.path.last)
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
-        let operation = RouterEngine.NavigationOperation(awaitingHost: .init(route: SettingsRoute(), match: match))
-        engine.replacePendingPresentation(operation)
+        let presentation = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
+        engine.replacePendingPresentation(presentation)
         if conflictingHosts {
             branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
             branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
         } else {
             branch.useDefinitions(.empty)
         }
-        engine.resumePendingPresentation(operation)
+        engine.resumePendingPresentation(presentation)
         #expect(engine.pendingPresentation == nil)
-        #expect(await operation.waitForPresentation() == nil)
+        #expect(await presentation.result() == nil)
         #expect(branch.path.last === detail)
     }
 
@@ -80,8 +80,8 @@ struct RouteRequestCompletionTests {
         let origin = RouteRequestOrigin(scope: engine.root)
         let request = Task { await engine.requestRouteWhenReady(SettingsRoute(), origin: origin) }
         for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingPresentation)
-        #expect(engine.branchHostWaitWarning(for: operation)?.privateBranchValue == AnyHashable("second"))
+        let presentation = try #require(engine.pendingPresentation)
+        #expect(engine.branchHostWaitWarning(for: presentation)?.privateBranchValue == AnyHashable("second"))
 
         // didMoveToWindow/updateUIView are part of SwiftUI's current render pass.
         // Arrival must wake staging, without modifying the rendered path inline.
@@ -89,22 +89,22 @@ struct RouteRequestCompletionTests {
         engine.hostDidAttach(branch, view: nil, id: hostID)
         engine.hostDidAttach(branch, view: nil, id: hostID)
         #expect(branch.path.isEmpty)
-        #expect(engine.pendingPresentation === operation)
-        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+        #expect(engine.pendingPresentation === presentation)
+        #expect(engine.branchHostWaitWarning(for: presentation) == nil)
 
         if detachBeforeResume {
             engine.hostDidDetach(branch, id: hostID)
             for _ in 0..<20 { await Task.yield() }
             #expect(branch.path.isEmpty)
-            #expect(engine.pendingPresentation === operation)
-            #expect(engine.branchHostWaitWarning(for: operation) != nil)
+            #expect(engine.pendingPresentation === presentation)
+            #expect(engine.branchHostWaitWarning(for: presentation) != nil)
             engine.hostDidAttach(branch, view: nil, id: hostID)
         }
 
         #expect(await request.value === branch.path.last)
         #expect(branch.path.count == 1)
         #expect(engine.pendingRoute == nil)
-        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+        #expect(engine.branchHostWaitWarning(for: presentation) == nil)
     }
 
     @Test(arguments: [false, true])
@@ -127,7 +127,7 @@ struct RouteRequestCompletionTests {
         let request = Task { await router.present(SettingsRoute()) }
         defer { request.cancel() }
         for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingPresentation)
+        let presentation = try #require(engine.pendingPresentation)
         #expect(outer.activeBranch == AnyHashable("second"))
 
         let selected = switchAncestor
@@ -136,12 +136,12 @@ struct RouteRequestCompletionTests {
         #expect(selected)
         try #require(engine.pendingRoute == nil)
         await request.value
-        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+        #expect(engine.branchHostWaitWarning(for: presentation) == nil)
 
         if switchAncestor { #expect(await engine.activateBranch("outer", in: engine.root)) }
         #expect(await engine.activateBranch("second", in: outer))
         engine.routeScopeDidInstallInView(branch)
-        engine.resumePendingPresentation(operation)
+        engine.resumePendingPresentation(presentation)
         #expect(branch.path.isEmpty)
     }
 
@@ -163,14 +163,14 @@ struct RouteRequestCompletionTests {
         let request = Task { await router.branch("second").present(SettingsRoute()) }
         defer { request.cancel() }
         for _ in 0..<1000 where engine.pendingPresentation == nil { await Task.yield() }
-        let operation = try #require(engine.pendingPresentation)
+        let presentation = try #require(engine.pendingPresentation)
 
         let unwind = Task { await router.unwind(.current) }
         for _ in 0..<1000 where container.belongs(to: engine.tree) { await Task.yield() }
         try #require(!container.belongs(to: engine.tree))
         try #require(engine.pendingRoute == nil)
         await request.value
-        #expect(engine.branchHostWaitWarning(for: operation) == nil)
+        #expect(engine.branchHostWaitWarning(for: presentation) == nil)
 
         engine.routeScopeDidLeaveView(container)
         #expect(await unwind.value)

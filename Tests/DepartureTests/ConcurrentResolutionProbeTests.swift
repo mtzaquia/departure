@@ -259,7 +259,7 @@ struct ConcurrentResolutionProbeTests {
         lifetime.didAdmitPresentation(of: outgoing.id)
         defer { lifetime.completeDismissal(of: outgoing.id, in: engine) }
         let accepted = Task { await engine.requestRouteWhenReady(LoginRoute(), origin: origin) }
-        try await waitUntil { engine.pendingPresentation?.presentation?.route is LoginRoute }
+        try await waitUntil { engine.pendingPresentation?.route is LoginRoute }
 
         let gate = ProbeResolutionGate()
         defer { gate.release() }
@@ -271,7 +271,7 @@ struct ConcurrentResolutionProbeTests {
                 SlowProbeRoute(gate: gate, outcome: contender == .dropped ? .drop : .allow), origin: origin)
         }
         try await waitUntil { gate.resolutionCount == 1 }
-        #expect(engine.pendingPresentation?.presentation?.route is LoginRoute)
+        #expect(engine.pendingPresentation?.route is LoginRoute)
         if contender != .slow { gate.release() }
         if contender == .dropped {
             #expect(await newcomer.value == nil)
@@ -354,8 +354,8 @@ struct ConcurrentResolutionProbeTests {
         }
     }
 
-    @Test(arguments: [Contender.dropped, .accepted, .none])
-    func deferredHostInsertionKeepsItsExactResultOrIsSuperseded(contender: Contender) async throws {
+    @Test(arguments: [Contender.dropped, .accepted, .cancelled, .none])
+    func deferredHostInsertionKeepsItsExactResultUnlessSupersededOrCancelled(contender: Contender) async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             testSheet(testDestination(SettingsRoute.self))
             Branches {
@@ -371,7 +371,14 @@ struct ConcurrentResolutionProbeTests {
         try await waitUntil { engine.pendingPresentation != nil && !engine.isNavigating }
         #expect(branch.path.isEmpty)
         #expect(engine.isPresentationRequestInProgress)
-        if contender == .accepted {
+        if contender == .cancelled {
+            let pending = try #require(engine.pendingPresentation)
+            first.cancel()
+            #expect(await first.value == nil)
+            engine.routeScopeDidInstallInView(branch)
+            engine.resumePendingPresentation(pending)
+            #expect(branch.path.isEmpty)
+        } else if contender == .accepted {
             let latest = await engine.requestRouteWhenReady(SettingsRoute(), origin: origin)
             #expect(await first.value == nil)
             #expect(latest === engine.tree.rootPath.last)
@@ -380,7 +387,7 @@ struct ConcurrentResolutionProbeTests {
         } else {
             if contender == .dropped {
                 #expect(await engine.requestRouteWhenReady(DroppedRoute(), origin: origin) == nil)
-                #expect(engine.pendingPresentation?.presentation?.route is CountingProbeRoute)
+                #expect(engine.pendingPresentation?.route is CountingProbeRoute)
             }
             engine.routeScopeDidInstallInView(branch)
             #expect(await first.value === branch.path.last)

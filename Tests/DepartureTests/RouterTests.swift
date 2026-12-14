@@ -905,9 +905,9 @@ struct RouterTests {
         router.tree.rootPath.replaceTestPath([modalScope])
 
         let match = try #require(router.tree.resolvePresentation(of: TransactionRoute())?.declaration)
-        let operation = RouterEngine.NavigationOperation(awaitingHost: .init(route: TransactionRoute(), match: match))
-        router.replacePendingPresentation(operation)
-        router.resumePendingPresentation(operation)
+        let presentation = RouterEngine.PendingPresentation(route: TransactionRoute(), match: match)
+        router.replacePendingPresentation(presentation)
+        router.resumePendingPresentation(presentation)
 
         #expect(router.tree.rootPath.isEmpty)
         #expect(walletScope.path.count == 2)

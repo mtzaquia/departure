@@ -24,14 +24,10 @@ import Observation
 import Foundation
 
 extension RouterEngine {
-    /// Removal and insertion can finish in either order. The caller waits for both.
+    /// Owns the outgoing views until native teardown finishes. Only the
+    /// removal plan can change, and only before the graph is committed.
     @Observable
     final class NavigationOperation {
-        struct Presentation {
-            let route: any Route
-            let match: ResolvedRouteTarget
-        }
-
         enum Outgoing: Equatable {
             case standard
             case retain(PresentedRoute)
@@ -44,25 +40,12 @@ extension RouterEngine {
             case finished
         }
 
-        private enum Insertion {
-            case pending(Presentation)
-            case finished(RouteScope?)
-        }
-
         @ObservationIgnored private var removal: Removal
-        @ObservationIgnored private var insertion: Insertion
-        @ObservationIgnored private var completion: CheckedContinuation<RouteScope?, Never>?
         var outgoing: [PresentationKey: Outgoing] = [:]
         var rehostingGlobal: RouteScope?
 
-        init(plan: RouteTree.UnwindPlan, presentation: Presentation? = nil) {
+        init(plan: RouteTree.UnwindPlan) {
             removal = .planned(plan)
-            insertion = presentation.map(Insertion.pending) ?? .finished(nil)
-        }
-
-        init(awaitingHost presentation: Presentation) {
-            removal = .finished
-            insertion = .pending(presentation)
         }
 
         var pendingNativeDismissal: RouteTree.UnwindPlan? {
@@ -77,16 +60,6 @@ extension RouterEngine {
             }
         }
 
-        var presentation: Presentation? {
-            guard case .pending(let presentation) = insertion else { return nil }
-            return presentation
-        }
-
-        var awaitingHost: Presentation? {
-            guard case .finished = removal else { return nil }
-            return presentation
-        }
-
         /// A native dismissal can refresh an unwind after its handler runs.
         /// Never apply the same removal twice.
         func commit(updatedUnwindPlan: RouteTree.UnwindPlan? = nil) -> RouteTree.UnwindPlan? {
@@ -99,27 +72,49 @@ extension RouterEngine {
         func finishTeardown() {
             removal = .finished
             outgoing = [:]
-            resumeIfFinished()
+            rehostingGlobal = nil
+        }
+    }
+
+    /// The caller already awaits teardown. A host arriving early can leave
+    /// the result here. Only a branch still mounting needs to suspend the caller.
+    final class PendingPresentation {
+        let route: any Route
+        let match: ResolvedRouteTarget
+
+        private enum State {
+            case preparing
+            case waitingForHost(CheckedContinuation<RouteScope?, Never>)
+            case finished(RouteScope?)
+        }
+        private var state: State = .preparing
+
+        init(route: any Route, match: ResolvedRouteTarget) {
+            self.route = route
+            self.match = match
         }
 
-        func discardPresentation() { completePresentation(at: nil) }
-
-        func completePresentation(at scope: RouteScope?) {
-            guard case .pending = insertion else { return }
-            insertion = .finished(scope)
-            resumeIfFinished()
+        var isWaitingForHost: Bool {
+            if case .waitingForHost = state { return true }
+            return false
         }
 
-        func waitForPresentation() async -> RouteScope? {
-            if case .finished = removal, case .finished(let result) = insertion { return result }
-            return await withCheckedContinuation { completion = $0 }
+        func finish(at destination: RouteScope?) {
+            switch state {
+            case .preparing: state = .finished(destination)
+            case .waitingForHost(let caller):
+                state = .finished(destination)
+                caller.resume(returning: destination)
+            case .finished: break
+            }
         }
 
-        private func resumeIfFinished() {
-            guard case .finished = removal, case .finished(let result) = insertion else { return }
-            let waiter = completion
-            completion = nil
-            waiter?.resume(returning: result)
+        func result() async -> RouteScope? {
+            switch state {
+            case .finished(let destination): return destination
+            case .preparing: return await withCheckedContinuation { state = .waitingForHost($0) }
+            case .waitingForHost: preconditionFailure("Only the presenting task can await this destination.")
+            }
         }
     }
 }
