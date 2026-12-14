@@ -59,6 +59,29 @@ enum DepartureLogTrace {
     }
 }
 
+private struct LogLine {
+    enum Category: String { case action, branch, map, path, route, scope, unwind }
+    enum Marker: String {
+        case request = "⇢", success = "✓", detail = "•"
+        case reroute = "↪", waiting = "⏳", skipped = "⊘"
+    }
+
+    let category: Category
+    let marker: Marker
+    let message: String
+
+    init(_ category: Category, _ marker: Marker, _ message: String) {
+        self.category = category
+        self.marker = marker
+        self.message = message
+    }
+
+    var renderedMessage: String {
+        let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
+        return "[\(category.rawValue)]\(trace) \(marker.rawValue) \(message)"
+    }
+}
+
 enum DepartureWarningEvent {
     case pushHostOutsideNavigationStack
     case routeDroppedNoDeclaration(routeType: any Route.Type)
@@ -70,13 +93,7 @@ enum DepartureWarningEvent {
     case unwindPayloadUnhandled(routeType: any Route.Type, payloadType: Any.Type)
     case unwindPayloadSourceRemoved(payloadType: Any.Type)
 
-    var renderedMessage: String {
-        let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
-        let marker: String
-        if case .branchPresentationWaitingForHost = self { marker = "⏳" }
-        else { marker = "⊘" }
-        return "[\(category)]\(trace) \(marker) \(message)"
-    }
+    var renderedMessage: String { line.renderedMessage }
 
     var privateBranchValue: AnyHashable? {
         switch self {
@@ -90,49 +107,40 @@ enum DepartureWarningEvent {
         }
     }
 
-    private var category: String {
-        switch self {
-        case .pushHostOutsideNavigationStack: "route"
-        case .routeDroppedNoDeclaration: "route"
-        case .branchTargetMissing, .branchContainerMissing, .branchRoutingTargetMissing,
-             .branchPresentationWaitingForHost: "branch"
-        case .unwindRouteTargetMissing, .unwindPayloadUnhandled, .unwindPayloadSourceRemoved: "unwind"
-        }
-    }
-
-    private var message: String {
+    private var line: LogLine {
         switch self {
         case .pushHostOutsideNavigationStack:
-            return "cannot push from an automatic routing host outside a NavigationStack. "
+            return .init(.route, .skipped, "cannot push from an automatic routing host outside a NavigationStack. "
                 + "Add `.routing()` to the content inside your NavigationStack, "
-                + "for example: `NavigationStack { Root().routing() }`."
+                + "for example: `NavigationStack { Root().routing() }`.")
         case let .routeDroppedNoDeclaration(routeType):
-            return "dropped \(String(reflecting: routeType)) — no declaration found"
+            return .init(.route, .skipped, "dropped \(String(reflecting: routeType)) — no declaration found")
         case let .branchTargetMissing(branch, container):
-            return "cannot target a \(String(describing: type(of: branch.base))) branch in "
-                + "\(branchScopeName(container)) — no matching Branch declaration"
+            return .init(.branch, .skipped, "cannot target a \(String(describing: type(of: branch.base))) branch in "
+                + "\(branchScopeName(container)) — no matching Branch declaration")
         case let .branchContainerMissing(branch, source):
-            return "cannot target a \(String(describing: type(of: branch.base))) branch from "
-                + "\(branchScopeName(source)) — no enclosing Branches group was captured"
+            return .init(.branch, .skipped, "cannot target a \(String(describing: type(of: branch.base))) branch from "
+                + "\(branchScopeName(source)) — no enclosing Branches group was captured")
         case let .branchRoutingTargetMissing(branch, parent):
-            return ".routing(_:) found no \(String(describing: type(of: branch.base))) branch in "
-                + "\(branchScopeName(parent)), so content inherits its parent scope"
+            return .init(.branch, .skipped, ".routing(_:) found no \(String(describing: type(of: branch.base))) branch in "
+                + "\(branchScopeName(parent)), so content inherits its parent scope")
         case let .branchPresentationWaitingForHost(routeType, branch, container):
-            return "still waiting to present \(departureDebugName(for: routeType)) in a "
+            return .init(.branch, .waiting, "still waiting to present \(departureDebugName(for: routeType)) in a "
                 + "\(String(describing: type(of: branch.base))) branch in \(branchScopeName(container)). "
-                + "Check that the branch content mounts with .routing(branchValue) and that its presentation host is available."
+                + "Check that the branch content mounts with .routing(branchValue) and that its presentation host is available.")
         case let .unwindRouteTargetMissing(target):
             let description = switch target {
             case .policy(.current): "a live destination"
             case .policy(.nearestModal): "an enclosing modal"
             case let .routeType(type): "a live \(departureDebugName(for: type))"
             }
-            return "could not find \(description) from the source scope"
+            return .init(.unwind, .skipped, "could not find \(description) from the source scope")
         case let .unwindPayloadUnhandled(routeType, payloadType):
-            return "unwound \(String(describing: routeType)) without delivering its "
-                + "\(String(describing: payloadType)) payload — no matching UnwindHandler"
+            return .init(.unwind, .skipped, "unwound \(String(describing: routeType)) without delivering its "
+                + "\(String(describing: payloadType)) payload — no matching UnwindHandler")
         case let .unwindPayloadSourceRemoved(payloadType):
-            return "could not deliver \(String(describing: payloadType)) unwind payload — the captured source left navigation"
+            return .init(.unwind, .skipped, "could not deliver \(String(describing: payloadType)) unwind payload"
+                + " — the captured source left navigation")
         }
     }
 
@@ -198,12 +206,9 @@ extension Logger {
     func departureDebug(_ event: @autoclosure () -> DepartureLogEvent) {
 #if DEBUG
         let logLevel = Departure.debug
-        if case .off = logLevel {
-            return
-        }
-
+        guard logLevel != .off else { return }
         let event = event()
-        guard logLevel.includes(event.logLevel) else { return }
+        guard logLevel == .trace || event.logLevel == .normal else { return }
 
         if let dump = event.standardOutputDump {
             // Unified logging truncates large dynamic strings, including multiline trees.
@@ -236,55 +241,32 @@ extension Logger {
     }
 }
 
-private extension Departure.DebugLogLevel {
-    func includes(_ eventLevel: Departure.DebugLogLevel) -> Bool {
-        switch (self, eventLevel) {
-        case (.trace, _), (.normal, .normal), (.off, .off):
-            true
-        default:
-            false
-        }
-    }
-}
-
 #if DEBUG
 extension DepartureLogEvent {
+    // Keep filtering independent of rendering so normal logging skips trace formatting.
     var logLevel: Departure.DebugLogLevel {
         switch self {
-        case .actionRunning,
-             .actionNoInterceptor,
-             .mapAdopted,
-
-             .pathCleared,
-             .pathTrimmed,
-             .pathUnchanged,
-             .ios17PushDismissalDeferred,
-             .ios17PushDismissalDropped,
-             .ios17PushDismissalResumed,
-             .routeAppendPreparing,
-
-             .routeLookupStarted,
-             .scopeInstalledInView,
-             .scopeUninstalledFromView,
-             .viewExitWaitProgress,
-             .viewExitWaitSkipped,
-             .viewExitWaitStarted,
-             .ios17ViewExitWaitTimedOut:
+        case .mapAdopted, .actionRunning, .actionNoInterceptor,
+             .pathCleared, .pathTrimmed, .pathUnchanged,
+             .ios17PushDismissalDeferred, .ios17PushDismissalDropped, .ios17PushDismissalResumed,
+             .routeAppendPreparing, .routeLookupStarted, .scopeInstalledInView, .scopeUninstalledFromView,
+             .viewExitWaitProgress, .viewExitWaitSkipped, .viewExitWaitStarted, .ios17ViewExitWaitTimedOut:
             .trace
-
         default:
             .normal
         }
     }
 
-    var renderedMessage: String {
-        let trace = DepartureLogTrace.id.map { "[\($0)]" } ?? ""
-        return "[\(category)]\(trace) \(marker) \(message)"
-    }
+    var message: String { line.message }
+    var renderedMessage: String { line.renderedMessage }
 
     var standardOutputDump: String? {
         guard case .mapAdopted = self else { return nil }
         return renderedMessage
+    }
+
+    private func running(_ action: any Action, from route: (any Route.Type)?) -> String {
+        "running \(action.departureDebugDescription) from \(route.map { String(reflecting: $0) } ?? "root")"
     }
 
     private func appendedMessage(route: any Route, path: String, match: RouterEngine.ResolvedRouteTarget) -> String {
@@ -315,193 +297,109 @@ extension DepartureLogEvent {
         return message
     }
 
-    private var category: String {
-        switch self {
-        case .mapAdopted:
-            "map"
-        case .actionCompleted,
-             .actionDirectInvocationEnded,
-             .actionFailed,
-             .actionIntercepted,
-             .actionInterceptorFinished,
-             .actionNoInterceptor,
-             .actionRequested,
-             .actionRerouteDropped,
-             .actionRerouteRequested,
-             .actionRunning:
-            "action"
-
-        case .branchActivated,
-             .branchActivationRejected,
-             .branchActivationSkipped:
-            "branch"
-
-        case .pathCleared,
-             .pathTrimmed,
-             .pathUnchanged:
-            "path"
-
-        case .resetToRootRequested,
-             .unwindAccepted,
-             .unwindCompleted,
-             .unwindPreviousRequested,
-             .unwindRequested,
-             .unwindSkippedNoRoute,
-             .ios17PushDismissalDeferred,
-             .ios17PushDismissalDropped,
-             .ios17PushDismissalResumed:
-            "unwind"
-
-        case .scopeInstalledInView,
-             .scopeUninstalledFromView:
-            "scope"
-
-        default:
-            "route"
-        }
-    }
-
-    private var marker: String {
-        switch self {
-        case .actionRequested, .routeRequested, .resetToRootRequested, .unwindPreviousRequested, .unwindRequested:
-            "⇢"
-
-        case .actionCompleted,
-             .mapAdopted,
-             .actionInterceptorFinished,
-             .branchActivated,
-             .pendingRouteResuming,
-             .routeAcceptedAppend,
-             .routeAppended,
-             .unwindCompleted:
-            "✓"
-
-        case .actionRerouteRequested, .routeRerouted:
-            "↪"
-
-        case .routePendingWaitingForActivatedBranchHost,
-
-             .viewExitWaitProgress,
-             .viewExitWaitStarted,
-             .ios17PushDismissalDeferred:
-            "⏳"
-
-        case .actionDirectInvocationEnded,
-             .actionFailed,
-             .actionRerouteDropped,
-             .branchActivationRejected,
-             .branchActivationSkipped,
-
-             .routeAppendSuperseded,
-             .routeDroppedBranchActivationFailed,
-             .routeDroppedResolution,
-             .routeNoOpEquivalent,
-             .ios17PushDismissalDropped,
-             .unwindSkippedNoRoute,
-             .ios17ViewExitWaitTimedOut:
-            "⊘"
-
-        default:
-            "•"
-        }
-    }
-
-    var message: String {
+    private var line: LogLine {
         switch self {
         case let .mapAdopted(definitions, ownerID):
-            "adopted routing map owner=\(ownerID.uuidString.prefix(8))\n\(definitions.departureMapTrace)"
+            .init(.map, .success, "adopted routing map owner=\(ownerID.uuidString.prefix(8))\n\(definitions.departureMapTrace)")
         case let .actionCompleted(action):
-            "completed \(action.departureDebugDescription)"
+            .init(.action, .success, "completed \(action.departureDebugDescription)")
         case let .actionDirectInvocationEnded(action, error):
-            "ended without delivery \(action.departureDebugDescription) — \(String(describing: error))"
+            .init(.action, .skipped, "ended without delivery \(action.departureDebugDescription) — \(String(describing: error))")
         case let .actionFailed(action, error):
-            "failed \(action.departureDebugDescription) — \(String(describing: error))"
+            .init(.action, .skipped, "failed \(action.departureDebugDescription) — \(String(describing: error))")
         case let .actionIntercepted(action, scope):
-            "intercepted \(action.departureDebugDescription) in \(scope.departureDebugDescription)"
+            .init(.action, .detail, "intercepted \(action.departureDebugDescription) in \(scope.departureDebugDescription)")
         case let .actionInterceptorFinished(action):
-            "interceptor finished \(action.departureDebugDescription)"
+            .init(.action, .success, "interceptor finished \(action.departureDebugDescription)")
         case let .actionNoInterceptor(action, scope, currentRoute):
-            "no interceptor in \(scope.departureDebugDescription) — running \(action.departureDebugDescription) from \(currentRoute.map { String(reflecting: $0) } ?? "root")"
+            .init(.action, .detail, "no interceptor in \(scope.departureDebugDescription) — \(running(action, from: currentRoute))")
         case let .actionRequested(action):
-            "requested \(action.departureDebugDescription)"
+            .init(.action, .request, "requested \(action.departureDebugDescription)")
         case let .actionRerouteDropped(action):
-            "reroute dropped — \(action.departureDebugDescription) already rerouted once"
+            .init(.action, .skipped, "reroute dropped — \(action.departureDebugDescription) already rerouted once")
         case let .actionRerouteRequested(action, route):
-            "\(action.departureDebugDescription) rerouted to \(route.departureDebugDescription)"
+            .init(.action, .reroute, "\(action.departureDebugDescription) rerouted to \(route.departureDebugDescription)")
         case let .actionRunning(action, currentRoute):
-            "running \(action.departureDebugDescription) from \(currentRoute.map { String(reflecting: $0) } ?? "root")"
+            .init(.action, .detail, running(action, from: currentRoute))
         case let .branchActivated(previousBranch, branch, scope):
-            "switched from \(previousBranch.departureDebugDescription) to \(branch.departureDebugDescription) in \(scope.departureDebugDescription)"
+            .init(.branch, .success, "switched from \(previousBranch.departureDebugDescription)"
+                + " to \(branch.departureDebugDescription) in \(scope.departureDebugDescription)")
         case let .branchActivationRejected(previousBranch, branch, scope):
-            "kept \(previousBranch.departureDebugDescription); \(branch.departureDebugDescription) was rejected by \(scope.departureDebugDescription)"
+            .init(.branch, .skipped, "kept \(previousBranch.departureDebugDescription);"
+                + " \(branch.departureDebugDescription) was rejected by \(scope.departureDebugDescription)")
         case let .branchActivationSkipped(branch, scope):
-            "kept \(branch.departureDebugDescription) active in \(scope.departureDebugDescription)"
+            .init(.branch, .skipped, "kept \(branch.departureDebugDescription) active in \(scope.departureDebugDescription)")
         case let .pathCleared(removedCount):
-            "path cleared | removed=\(removedCount)"
+            .init(.path, .detail, "path cleared | removed=\(removedCount)")
         case let .pathTrimmed(keepThrough, removedCount):
-            "path trimmed | keepThrough=\(keepThrough.unwindDebugDescription) | removed=\(removedCount)"
+            .init(.path, .detail, "path trimmed | keepThrough=\(keepThrough.unwindDebugDescription) | removed=\(removedCount)")
         case let .pathUnchanged(keepThrough):
-            "path unchanged | keepThrough=\(keepThrough.unwindDebugDescription)"
+            .init(.path, .detail, "path unchanged | keepThrough=\(keepThrough.unwindDebugDescription)")
         case let .pendingRouteResuming(route):
-            "resuming pending \(route.departureDebugDescription)"
+            .init(.route, .success, "resuming pending \(route.departureDebugDescription)")
         case let .ios17PushDismissalDeferred(scope):
-            "iOS 17 push dismissal deferred until view exit | scope=\(scope.departureDebugDescription)"
+            .init(.unwind, .waiting, "iOS 17 push dismissal deferred until view exit | scope=\(scope.departureDebugDescription)")
         case let .ios17PushDismissalDropped(scope):
-            "iOS 17 push dismissal write-back dropped | reason=pending plan invalidated | scope=\(scope.departureDebugDescription)"
+            .init(.unwind, .skipped, "iOS 17 push dismissal write-back dropped"
+                + " | reason=pending plan invalidated | scope=\(scope.departureDebugDescription)")
         case let .ios17PushDismissalResumed(scope):
-            "iOS 17 push dismissal resumed after view exit | scope=\(scope.departureDebugDescription)"
+            .init(.unwind, .detail, "iOS 17 push dismissal resumed after view exit | scope=\(scope.departureDebugDescription)")
         case let .routeAcceptedAppend(route):
-            "will append \(route.departureDebugDescription)"
+            .init(.route, .success, "will append \(route.departureDebugDescription)")
         case let .routeAppendSuperseded(route):
-            "dropped \(route.departureDebugDescription) — superseded while waiting for replaced scopes"
+            .init(.route, .skipped, "dropped \(route.departureDebugDescription) — superseded while waiting for replaced scopes")
         case let .routeAppendPreparing(route, _):
-            "preparing append for \(route.departureDebugDescription)"
+            .init(.route, .detail, "preparing append for \(route.departureDebugDescription)")
         case let .routeAppended(route, path, match):
-            appendedMessage(route: route, path: path, match: match)
+            .init(.route, .success, appendedMessage(route: route, path: path, match: match))
         case let .routeDroppedBranchActivationFailed(branch):
-            "dropped route — could not activate branch \(branch.departureDebugDescription)"
+            .init(.route, .skipped, "dropped route — could not activate branch \(branch.departureDebugDescription)")
         case .routeDroppedResolution:
-            "dropped by route resolution"
+            .init(.route, .skipped, "dropped by route resolution")
         case let .routeLookupStarted(routeType, activePath):
-            "looking up \(departureDebugName(for: routeType))"
+            .init(.route, .detail, "looking up \(departureDebugName(for: routeType))"
                 + " | strategy=surviving navigation ancestry, nearest scope first"
-                + "\n  active path: \(activePath)"
+                + "\n  active path: \(activePath)")
         case let .globalRouteWithoutPresentationHost(routeType):
-            "no mounted presentation host for global \(departureDebugName(for: routeType)) in foreground ancestry"
+            .init(.route, .detail, "no mounted presentation host for global \(departureDebugName(for: routeType)) in foreground ancestry")
         case let .routeNoOpEquivalent(route, currentRoute):
-            "kept \(currentRoute.departureDebugDescription) — already equivalent to \(route.departureDebugDescription)"
+            .init(.route, .skipped, "kept \(currentRoute.departureDebugDescription)"
+                + " — already equivalent to \(route.departureDebugDescription)")
         case let .routeMatched(route, match):
-            "matched \(route.departureDebugDescription) — \(match.departureDebugDescription)"
+            .init(.route, .detail, "matched \(route.departureDebugDescription) — \(match.departureDebugDescription)")
         case let .routePendingWaitingForActivatedBranchHost(route, branch):
-            "waiting to present \(route.departureDebugDescription) until branch \(branch.departureDebugDescription) mounts"
+            .init(.route, .waiting, "waiting to present \(route.departureDebugDescription)"
+                + " until branch \(branch.departureDebugDescription) mounts")
         case let .routeRequested(route):
-            "requested \(route.departureDebugDescription)"
+            .init(.route, .request, "requested \(route.departureDebugDescription)")
         case let .routeRerouted(route, newRoute):
-            "\(route.departureDebugDescription) rerouted to \(newRoute.departureDebugDescription)"
+            .init(.route, .reroute, "\(route.departureDebugDescription) rerouted to \(newRoute.departureDebugDescription)")
         case let .scopeInstalledInView(scope):
-            "scope installed in view | scope=\(scope.departureDebugDescription)"
+            .init(.scope, .detail, "scope installed in view | scope=\(scope.departureDebugDescription)")
         case let .scopeUninstalledFromView(scope):
-            "scope uninstalled from view | scope=\(scope.departureDebugDescription)"
+            .init(.scope, .detail, "scope uninstalled from view | scope=\(scope.departureDebugDescription)")
         case let .viewExitWaitProgress(remaining):
-            "view exit wait progress | remaining=\(remaining)"
+            .init(.route, .waiting, "view exit wait progress | remaining=\(remaining)")
         case .viewExitWaitSkipped:
-            "view exit wait skipped | reason=no installed scopes"
+            .init(.route, .detail, "view exit wait skipped | reason=no installed scopes")
         case let .viewExitWaitStarted(installed):
-            "view exit wait started | installed=\(installed)"
+            .init(.route, .waiting, "view exit wait started | installed=\(installed)")
         case let .ios17ViewExitWaitTimedOut(scope):
-            "iOS 17 view exit wait timed out — forcing reconciliation | scope=\(scope.departureDebugDescription)"
+            .init(.route, .skipped, "iOS 17 view exit wait timed out — forcing reconciliation"
+                + " | scope=\(scope.departureDebugDescription)")
         case .resetToRootRequested:
-            "requested reset to application root"
+            .init(.unwind, .request, "requested reset to application root")
         case let .unwindAccepted(keepThrough, removing):
-            "removing \(removing) route scope\(removing == 1 ? "" : "s") through \(keepThrough.unwindDebugDescription)"
+            .init(.unwind, .detail, "removing \(removing) route scope\(removing == 1 ? "" : "s")"
+                + " through \(keepThrough.unwindDebugDescription)")
         case let .unwindCompleted(path):
-            "completed\n  path: \(path)"
+            .init(.unwind, .success, "completed\n  path: \(path)")
         case .unwindPreviousRequested:
-            "requested to previous route (scope-anchored)"
+            .init(.unwind, .request, "requested to previous route (scope-anchored)")
         case let .unwindRequested(target):
-            "requested \(target.departureDebugDescription)"
+            .init(.unwind, .request, "requested \(target.departureDebugDescription)")
         case .unwindSkippedNoRoute:
-            "skipped — no route to remove"
+            .init(.unwind, .skipped, "skipped — no route to remove")
         }
     }
 }

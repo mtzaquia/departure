@@ -3,6 +3,45 @@ import Testing
 @testable import Departure
 
 @MainActor @Suite struct RoutingDiagnosticsTests {
+    #if DEBUG
+    @Test func correlatedEventsKeepTheirVerbosityAndConsoleFormat() {
+        let scope = RouteScope(id: "home", route: nil)
+        let route = SettingsRoute()
+        let action = ContextProbeAction()
+        let events: [(DepartureLogEvent, Departure.DebugLogLevel, String)] = [
+            (.actionRequested(action: action), .normal,
+             "[action][a:12345678] ⇢ requested \(action.departureDebugDescription)"),
+            (.actionRerouteRequested(action: action, route: route), .normal,
+             "[action][a:12345678] ↪ \(action.departureDebugDescription) rerouted to \(route.departureDebugDescription)"),
+            (.branchActivated(from: "home", to: "wallet", scope: scope), .normal,
+             "[branch][a:12345678] ✓ switched from home to wallet in rootScope#home"),
+            (.pathTrimmed(keepThrough: scope, removedCount: 2), .trace,
+             "[path][a:12345678] • path trimmed | keepThrough=owner | removed=2"),
+            (.ios17PushDismissalDeferred(scope: scope), .trace,
+             "[unwind][a:12345678] ⏳ iOS 17 push dismissal deferred until view exit | scope=rootScope#home"),
+            (.scopeInstalledInView(scope: scope), .trace,
+             "[scope][a:12345678] • scope installed in view | scope=rootScope#home"),
+            (.routeDroppedResolution, .normal, "[route][a:12345678] ⊘ dropped by route resolution"),
+            (.unwindCompleted(path: "Home › Detail"), .normal, "[unwind][a:12345678] ✓ completed\n  path: Home › Detail")
+        ]
+        DepartureLogTrace.$id.withValue("a:12345678") {
+            for (event, level, expected) in events {
+                #expect(event.logLevel == level)
+                #expect(event.renderedMessage == expected)
+                #expect(event.standardOutputDump == nil)
+            }
+        }
+    }
+    #endif
+
+    @Test func branchWarningCorrelatesWithoutRevealingTheRequestedValue() {
+        let warning = DepartureWarningEvent.branchTargetMissing(
+            branch: "private-name", container: RouteScope(id: "home", route: nil))
+        let message = DepartureLogTrace.$id.withValue("r:12345678") { warning.renderedMessage }
+        #expect(message == "[branch][r:12345678] ⊘ cannot target a String branch in the application root — no matching Branch declaration")
+        #expect(warning.privateBranchValue == AnyHashable("private-name"))
+    }
+
     @Test func missingBranchReportsTheContainerThatWasSearched() async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             Branches { Branch("wallet") {} }
