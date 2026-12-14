@@ -91,7 +91,7 @@ Evidence: [route equality](../../Sources/Departure/Utils/Route+Equality.swift), 
 
 ## 5. Presentation anchors and X/Y/Z constraints
 
-Evidence: transition plans in `RouteSpaces.swift`, [declaration anchors](../../Sources/Departure/Router/RouteScope+Declarations.swift), [X ownership](../../Sources/Departure/Router/RouteScope.swift), [modal lanes](../../Sources/Departure/Router/RouteLane.swift), and `RouteSpaceTests` / `ReplaceTests` / `RouterTests`.
+Evidence: transition plans in `RouteSpaces.swift`, [declaration anchors](../../Sources/Departure/Router/RouteScope+Declarations.swift), [X ownership](../../Sources/Departure/Router/RouteScope.swift), modal lanes in `RouteLane.swift`, and `RouteSpaceTests` / `ReplaceTests` / `RouterTests`.
 
 | ID | Current behavior | Review point |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Evidence: transition plans in `RouteSpaces.swift`, [declaration anchors](../../S
 
 ## 6. Branch participation and selection
 
-Evidence: [branch declarations](../../Sources/Departure/Attachments/Routes/Branch.swift), [branch state](../../Sources/Departure/Router/BranchContainerState.swift), [selection binding](../../Sources/Departure/Router/SwiftUI/AnyRouteBranchSelection.swift), [branch activation](../../Sources/Departure/Router/Router+Navigation.swift), and `ScopedRouterTests` / `ReplaceTests`.
+Evidence: [branch declarations](../../Sources/Departure/Attachments/Routes/Branch.swift), branch state in `BranchContainerState.swift`, [selection binding](../../Sources/Departure/Router/SwiftUI/AnyRouteBranchSelection.swift), [branch activation](../../Sources/Departure/Router/Router+Navigation.swift), and `ScopedRouterTests` / `ReplaceTests`.
 
 | ID | Current behavior | Review point |
 | --- | --- | --- |
@@ -237,23 +237,25 @@ A repeated native-write regression caught an intermediate timing race: a second 
 
 Validation of the first accepted pass (2026-10-08): every run below passed with no failures. The complete UI matrix covers all 41 cases: 39 on iPhone and the two iPad-only cases on iPad. The UI suite's assertions remain unchanged.
 
-| Run | Result | Evidence |
-| --- | --- | --- |
-| macOS package | 322 tests in 23 suites passed | [Log](/tmp/departure-decisions-macos-clean.log) |
-| iPhone UI, iOS 27 | 39 passed; 2 iPad-only skips | [Log](/tmp/departure-decisions-ui-full-final2.log); [result bundle](/Users/mtrezaq/Library/Developer/XcodeBuildMCP/workspaces/Departure-e3c91e6d130e/result-bundles/test_sim_2026-10-08T11-28-49-148Z_pid8815_548a49ee.xcresult) |
-| iPad UI, iOS 27 | 2 passed | [Log](/tmp/departure-decisions-ui-ipad-final2.log); [result bundle](/Users/mtrezaq/Library/Developer/XcodeBuildMCP/workspaces/Departure-e3c91e6d130e/result-bundles/test_sim_2026-10-08T11-52-29-168Z_pid11447_72c45f9a.xcresult) |
-| iOS 27 package | 317 passed | [Log](/tmp/departure-decisions-package27-clean.log); [result bundle](/Users/mtrezaq/Library/Developer/XcodeBuildMCP/workspaces/Departure-e3c91e6d130e/result-bundles/test_sim_2026-10-08T12-00-17-768Z_pid13136_cd7936c2.xcresult) |
-| iOS 17.5 package | 317 passed | [Log](/tmp/departure-decisions-package17-clean.log); [result bundle](/Users/mtrezaq/Library/Developer/XcodeBuildMCP/workspaces/Departure-e3c91e6d130e/result-bundles/test_sim_2026-10-08T12-00-42-435Z_pid13248_869627d6.xcresult) |
-| iPhone UI regressions, iOS 17.5 | 5 passed | [Log](/tmp/departure-decisions-ui-17-final2.log); [result bundle](/Users/mtrezaq/Library/Developer/XcodeBuildMCP/workspaces/Departure-e3c91e6d130e/result-bundles/test_sim_2026-10-08T11-55-10-589Z_pid12345_fb4e3222.xcresult) |
-| Mounted macOS presentation | 5 tests / 6 cases passed | [Log](/tmp/departure-decisions-hosted-macos-final2.log) |
+The original logs and result bundles were local to that run. This table records the reported results.
+
+| Run | Result |
+| --- | --- |
+| macOS package | 322 tests in 23 suites passed |
+| iPhone UI, iOS 27 | 39 passed; 2 iPad-only skips |
+| iPad UI, iOS 27 | 2 passed |
+| iOS 27 package | 317 passed |
+| iOS 17.5 package | 317 passed |
+| iPhone UI regressions, iOS 17.5 | 5 passed |
+| Mounted macOS presentation | 5 tests / 6 cases passed |
 
 All 108 Swift source, test, and sample files matched the recorded snapshot throughout the native validation. A later test-only cleanup explicitly discarded 19 unused internal results in `RouterTests`; it changed neither runtime source nor assertions. The macOS and both iOS package reruns after that cleanup also passed without compiler warnings; the table records those final package runs.
 
-The subsequent map/identity/terminology/phase pass uses bounded validation rather than repeating that full UI matrix. [Focused package validation](/tmp/departure-map-decisions-focused.log) passes 75 tests across `DeclarationTests`, `RoutePhaseTests`, `SpaceAuthorityTests`, `RouteDestinationTests`, `IndependentPriorityTests`, `ScopedRouterTests`, and `UnwindPresentationPolicyTests`. [Public API grammar checks](/tmp/departure-map-typechecks.log) accept the supported composition and reject ten invalid modal-map or branch-group expressions. The [iOS sample build](/tmp/departure-map-decisions-ios-build.log) also succeeds. The earlier full native results above apply to the preceding implementation; no full UI rerun is claimed for this pass.
+The subsequent map/identity/terminology/phase pass uses bounded validation rather than repeating that full UI matrix. Focused package validation passes 75 tests across `DeclarationTests`, `RoutePhaseTests`, `SpaceAuthorityTests`, `RouteDestinationTests`, `IndependentPriorityTests`, `ScopedRouterTests`, and `UnwindPresentationPolicyTests`. Public API grammar checks accept the supported composition and reject ten invalid modal-map or branch-group expressions. The iOS sample build also succeeds. The earlier full native results above apply to the preceding implementation; no full UI rerun is claimed for this pass.
 
-The preceding map/identity and cross-priority pass passed [124 focused tests in 11 suites](/tmp/departure-audit-focused-final.log), including `CrossPriorityUnwindTests`, plus [12 action/readiness tests in two suites](/tmp/departure-audit-readiness-actions.log). Coverage includes before-commit lower-space notification for native and explicit dismissal, payloads, local and cross-priority conflict barriers, combined removal, covered owner removal, elevated replacement, retained higher-space rejection, and latest live request supersession. The [final iOS sample build](/tmp/departure-audit-ios-build-final.log) succeeds. This remains focused validation; the full UI matrix has not been repeated for these changes.
+The preceding map/identity and cross-priority pass passed 124 focused tests in 11 suites, including `CrossPriorityUnwindTests`, plus 12 action/readiness tests in two suites. Coverage includes before-commit lower-space notification for native and explicit dismissal, payloads, local and cross-priority conflict barriers, combined removal, covered owner removal, elevated replacement, retained higher-space rejection, and latest live request supersession. The final iOS sample build succeeds. This remains focused validation; the full UI matrix has not been repeated for these changes.
 
-The E6 change passes [61 focused tests in six suites](/tmp/departure-explicit-unwind-hooks-final.log) and the [iOS sample build](/tmp/departure-explicit-unwind-ios-build.log). Public-routing regressions cover silent ancestor crawlback and equality reuse for push, replace, sheet, and cover; high/critical root reuse and replacement; explicit notification afterward; and stale native write-back during presentation cleanup. The existing modal-stack snapshot regression now also requires no handler notification at every priority. Explicit/native timing and lower-space handoff regressions continue to pass. No full UI suite was repeated for E6.
+The E6 change passes 61 focused tests in six suites and the iOS sample build. Public-routing regressions cover silent ancestor crawlback and equality reuse for push, replace, sheet, and cover; high/critical root reuse and replacement; explicit notification afterward; and stale native write-back during presentation cleanup. The existing modal-stack snapshot regression now also requires no handler notification at every priority. Explicit/native timing and lower-space handoff regressions continue to pass. No full UI suite was repeated for E6.
 
 Focused scenarios to establish next:
 

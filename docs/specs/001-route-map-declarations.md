@@ -1,5 +1,7 @@
 # Route maps and view bindings
 
+> Historical design record. See [the navigation model](../../CONTEXT.md) for current behavior.
+
 Status: Implemented on `zaquia/predefined-route-maps`; validation is recorded in specification 4.
 
 Departure knows its route definitions independently of mounted views. Applications declare navigation with `RootRouteMap`, and features compose reusable declarations with `RouteMap`. Views connect to that structure without defining which routes exist through their lifecycle.

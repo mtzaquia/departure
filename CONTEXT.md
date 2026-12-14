@@ -55,7 +55,7 @@ A **live** scope is still connected to the app root. An **active** scope is an e
 When you call `present`, Departure makes three decisions.
 
 1. **Resolve the value.** Await `resolveRoute()` and follow any redirects.
-2. **Find the declaration.** A global presents above the foreground. For a local route, start at the live caller and walk back through its ancestors. A container can use its selected flow. Other branches expose their root declarations. If several branches tie, choose one with `branch(...)`.
+2. **Find the declaration.** A global presents above the foreground. For a local route, start at the live caller and walk back through its ancestors. A container and its overlays can use the selected endpoint. If the walk fails, check branch roots, preferring a selected match. Use `branch(...)` to break a tie or reach another branch’s existing flow.
 3. **Keep, reuse or insert.** An equal value at the matched declaration can keep the current visit or reveal a previous one. Otherwise, create a visit. A profile shown in a sheet and the same profile pushed by a different declaration are separate visits.
 
 **Automatic crawlback is intentional.** On `A → B → C`, if B declares pushes for C and D, call `await router.present(D())` directly from C. Departure finds B, keeps that visit, removes C and pushes D. The result is `A → B → D`. Do not add a preceding `unwind` to this flow. It would invalidate C’s router. See the [map and example](docs/routing.md#present-a-sibling-by-crawling-back).
@@ -68,9 +68,11 @@ SwiftUI can still be dismissing a view after its visit has left the tree. A bran
 
 ## What survives dismissal
 
-An explicit unwind or native dismissal starts a matching handler on a surviving ancestor before removing the destination. Removing a destination to present another route skips that notification. A reset keeps the app root and can retain inactive history in surviving branches.
+An explicit unwind or native dismissal starts a matching handler on a surviving ancestor before removing the destination. Removing a destination to present another route skips that notification. A reset clears the root path, participating branches and globals. Inactive pushes can survive when their container stays in the tree.
 
 A `GlobalMap` makes sheets and covers available above the foreground flow. A global survives a tab switch or native dismissal underneath it. Its view may need a new host, but its scope and descendants keep their identities. An explicit ancestor unwind or reset can still remove it.
+
+A route redirect replaces the requested route. An [action](docs/actions.md) that asks to reroute can instead run once more at the reached destination.
 
 See [Routing](docs/routing.md), [Branches](docs/branches.md), [Unwinding](docs/unwinding.md) and [Global routes](docs/global-routes.md) for examples and edge cases.
 

@@ -22,7 +22,9 @@ Task {
 }
 ```
 
-When an action throws `.reroute(route)`, Departure presents that route and retries the action once.
+`await router.perform(...)` returns `Void` after the initial dispatch. An interceptor can receive the action’s output or catch its error. Without an interceptor, failures are visible in optional debug logs.
+
+Throwing `.reroute(route)` schedules a presentation and **at most one retry** in a separate task. Returning from `perform` does not mean that retry has finished.
 
 The requesting scope must be live, including when another route covers it. External entry points can use `rootRouter.root.perform(...)`. Consumers decide when their app should dispatch actions.
 
@@ -35,6 +37,9 @@ Attach an interceptor to a route scope when it needs to wrap, replace, or observ
   ActionInterceptor(SaveDraftAction.self) { invocation in
     do {
       try await invocation()
+    } catch is CancellationError {
+      // The action requested a route or its scope left navigation.
+      return
     } catch {
       // Show a save error.
     }
@@ -48,8 +53,12 @@ Multiple `.hooks` modifiers in the same scope compose distinct keys. An intercep
 
 An outgoing scope's hooks stop participating as soon as the scope leaves navigation, even while its view remains alive for dismissal. Calling a retained invocation after its intercepting scope leaves navigation throws `CancellationError`.
 
-If an invocation asks to reroute, it throws `CancellationError` back to the interceptor. Departure automatically routes using the usual rules, waits for the destination to install, then retries the action once through the new scope's interceptor.
+## What happens on reroute
 
-The retry uses the exact destination accepted by that routing request. A rejected request cannot transfer the action to an unrelated foreground route. An admitted reroute into a global destination can retry there.
+1. The original invocation throws `CancellationError` to the interceptor. Departure handles navigation. The interceptor can return without showing a save error.
+2. Departure resolves the request as usual. If it reaches another visit, it waits for that destination to install. A rejected request or a removed target ends the attempt.
+3. Departure dispatches the action through the reached scope’s interceptor, if any. This can be a global destination. An unrelated foreground screen never receives the retry. A second reroute ends the attempt.
+
+A [route redirect](routing.md#resolve-guarded-routes-and-stop-at-equality) simply replaces the requested route. Only an action reroute arranges a retry.
 
 Next: [Unwinding](unwinding.md)

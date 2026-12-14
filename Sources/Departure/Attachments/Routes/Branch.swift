@@ -24,6 +24,7 @@
 public struct Branch<Selection: Hashable & Sendable>: Sendable {
     let selection: Selection
     let declarations: [RouteScopeDeclaration]
+    /// Declares a branch with a unique selection value and its own local routes.
     public init(_ selection: Selection, @RouteDeclarationBuilder _ declarations: () -> [RouteScopeDeclaration]) {
         self.selection = selection
         self.declarations = declarations()
@@ -35,7 +36,9 @@ public struct Branch<Selection: Hashable & Sendable>: Sendable {
 public struct Branches: Sendable {
     let declarations: [RouteScopeDeclaration]
     /// Creates independent branch paths with optional concurrent participation.
-    /// Put push, replace, sheet, and cover declarations beside this group in its map.
+    /// By default the first valid branch is selected and only the selected branch
+    /// participates. Use `concurrent: true` for columns that can participate together.
+    /// Put local routes inside each `Branch` and shared routes beside the group.
     /// A receiving scope accepts exactly one group, including through composed maps.
     public init(concurrent: Bool = false, @BranchDeclarationBuilder _ declarations: () -> [RouteScopeDeclaration]) {
         self.declarations = [.init(branches: declarations(), concurrent: concurrent)]

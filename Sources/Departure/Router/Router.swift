@@ -86,8 +86,8 @@ public struct Router: Equatable {
     /// to A → B → D. The same B stays in place. No explicit unwind is needed.
     ///
     /// Returns after the destination is inserted or reused in routing state, or the
-    /// request is dropped, superseded or cancelled. Any required parent-host staging completes
-    /// first; this does not wait for SwiftUI to display the destination.
+    /// request is dropped, superseded or cancelled. SwiftUI can display the view later.
+    /// Cancellation does not undo changes already committed to the tree.
     /// Rejected routes do not activate the targeted branch.
     ///
     /// An equal value can reuse a visit owned by the matched declaration.
@@ -153,7 +153,8 @@ public struct Router: Equatable {
         return await engine.unwindAndWait(.routeType(route), payload: payload, origin: origin)
     }
 
-    /// Resets navigation in the navigation tree, retaining the application root.
+    /// Clears the root path, participating branches and global presentations.
+    /// Inactive push history can survive when its container stays in the tree.
     ///
     /// The captured source must be live. Waits for native teardown. If the reset removes
     /// the requesting route, handler lookup starts at its nearest surviving ancestor.
@@ -176,7 +177,10 @@ public struct Router: Equatable {
         return await engine.resetToRoot(payload: payload, origin: origin)
     }
 
-    /// Performs an action from this router's scope, within the navigation tree.
+    /// Dispatches an action through this scope’s interceptor, if present.
+    ///
+    /// Awaits the initial dispatch. If the action requests a route, Departure
+    /// schedules that presentation and at most one retry in a separate task.
     /// Removed scopes reject dispatch, including their interceptors.
     public func perform(_ action: any Action) async {
         guard let engine else { return }

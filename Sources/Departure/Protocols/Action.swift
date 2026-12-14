@@ -95,9 +95,9 @@ public struct ActionInvocation<Output> {
 
     /// Runs the intercepted action.
     ///
-    /// Throws `CancellationError` if the intercepting scope has left navigation. An action that
-    /// requests a reroute also throws `CancellationError`; the engine waits for the destination
-    /// to install, then dispatches a new invocation through that destination's interceptor.
+    /// Throws `CancellationError` if the intercepting scope has left navigation
+    /// or the action requests a reroute. Handle this separately from a failure.
+    /// A successful reroute can dispatch the action once more at the reached scope.
     public func callAsFunction() async throws -> Output {
         try await run()
     }

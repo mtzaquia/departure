@@ -4,7 +4,7 @@
 
 A branch owns an independent navigation path. By default, only the selected branch participates. Use `Branches(concurrent: true)` when several branches can participate at once. In both modes, the branches share one sheet or cover at each modal level.
 
-A scope accepts exactly one `Branches` group, including through composed `RouteMap` values. Declare `Branch` values inside that group. To compose features, put their maps inside the corresponding `Branch` builders. Multiple groups report a diagnostic and disable that scope's branch container; sibling route declarations remain available.
+A scope accepts at most one `Branches` group, including through composed `RouteMap` values. Declare `Branch` values inside that group. To compose features, put their maps inside the corresponding `Branch` builders. Multiple groups report a diagnostic and disable that scope's branch container; sibling route declarations remain available.
 
 ## Map tabs and connect selection
 
@@ -37,7 +37,7 @@ struct RootView: View {
 }
 ```
 
-`WithRouter(routes: routes) { RootView() }` seeds the scope. `.routing(branchValue)` enters its mapped branch and binds presentation. `.routing(branch: binding)` connects the container's presentation and selection to its existing mapped scope; a separate `.routing()` is unnecessary. `Branches` defaults to exclusive participation and the first declared branch supplies the initial selection when there is no binding.
+`WithRouter(routes: routes) { RootView() }` seeds the scope. `.routing(branchValue)` enters its mapped branch and binds presentation. `.routing(branch: binding)` connects the container's presentation and selection to its existing mapped scope; a separate `.routing()` is unnecessary. Without a binding, the first valid branch supplies the initial selection. Duplicate selection values disable the affected branches.
 
 The model owns one selected value. When connected to a view, the container accepts exactly one `.routing(branch:)` binding owner. Multiple owners report a diagnostic, retain the current selection, and disable selection changes until one remains. Removing a binding retains the model's selection and branch history. Once the scope leaves the live tree, outgoing attachments cannot synchronize or restore its bindings. Plain `.routing()` hosts and branch-content `.routing(branchValue)` modifiers do not own the container's selection.
 
@@ -60,11 +60,17 @@ A [global route](global-routes.md) stays in front and keeps any sheet it needs u
 await router.branch(AppTab.wallet).present(TransactionRoute())
 ```
 
-Obtaining a branch router leaves selection unchanged. An accepted route activates its branch. Rejected requests, missing declarations, and reroutes to common ancestors leave the original target alone.
+Obtaining a branch router leaves selection unchanged. Resolution runs first. An accepted branch-local route activates its branch. Rejected requests, missing declarations, and reroutes to common ancestors leave the original target alone.
+
+| Caller | What it can reach |
+| --- | --- |
+| Container or overlay on the container’s path | The selected branch’s local endpoint and root, then the container’s declarations. |
+| A screen in a branch | Its own ancestry first. If that fails, direct branch roots can supply entry points. A selected match wins a tie. |
+| `router.branch(id)` | That branch’s existing endpoint and ancestors, including common ancestors. Sibling discovery is disabled. |
 
 In the map above, Home can use `await router.present(TransactionRoute())` because Wallet is the only branch with that entry point. If two other tabs offer the same route and neither is selected, the request stops with a diagnostic. Use the explicit form above to choose Wallet. Reordering those tabs never breaks the tie.
 
-Suppose Wallet has pushed a transaction that declares an Edit screen. Home cannot open Edit through plain discovery, even when Wallet is selected in a split view. Use `router.branch(AppTab.wallet)` to address Wallet's current flow. The transaction must already exist for its child declaration to be available.
+Now suppose the Wallet sheet declares a child Edit screen. Home cannot open Edit through plain discovery, even when Wallet is selected in a split view. Use `router.branch(AppTab.wallet)` to address Wallet's current flow. The transaction sheet must already exist for its child declaration to be available.
 
 If a branch-switching presentation would displace a global, Departure selects the new branch and waits for the global to leave before presenting the requested route. The pending request can still be cancelled or superseded.
 
@@ -74,11 +80,11 @@ Selecting Wallet and showing its content are separate steps. SwiftUI can update 
 | --- | --- |
 | Wallet and the screen presenting the transaction are ready | Inserts the transaction once. |
 | SwiftUI is still switching tabs or attaching the presenting screen | Waits. A host refresh during the previous screen’s dismissal cannot cancel the switch. |
-| You switch away, cancel the task, or issue a newer accepted presentation | Drops the pending request. A late view callback cannot reopen it. |
+| You switch away while waiting for the selected branch’s host, cancel the task, or supersede the request with a newer accepted presentation | Drops the pending request. A late view callback cannot reopen it. |
 
 After two seconds waiting for a host, Departure warns and keeps waiting while the target remains valid. If the presenter disappears from the route tree, its declaration changes or its hosts conflict, Departure discards the pending insertion. It checks the target before removing any more history.
 
-A branch router belongs to its enclosing container, so it survives dismissal of the requesting destination. Removing that container makes it inactive. Chained `branch(...)` calls address mapped nested containers. An explicit target does not search sibling branches.
+A branch router belongs to its enclosing container, so it survives dismissal of the requesting destination. Removing that container makes it inactive. Chained `branch(...)` calls address mapped nested containers. See the [full lookup order](routing.md#find-the-nearest-eligible-declaration).
 
 ## Keep concurrent columns
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate an interactive HTML browser for Departure's routing map dump.
 
-At launch, Debug builds log the adopted routing map as a box-drawn tree:
+With Departure.debug = .trace, Debug builds print this tree on first root appearance:
 
     [map] ✓ adopted routing map owner=17E4F428
     root

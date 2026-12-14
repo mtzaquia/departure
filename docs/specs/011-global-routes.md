@@ -37,6 +37,8 @@ For example, `Home → Checkout sheet → Details push` can present 2FA above Ch
 
 Local requests retain ordinary scoped lookup. A covered caller does not borrow declarations from a foreground global. A global's own router can request its declared local children.
 
+A global survives an exclusive branch switch or native dismissal beneath it. Departure can move its existing scope and descendants to a surviving host. An explicit ancestor unwind or reset can remove it. See [global routes](../global-routes.md).
+
 ## Consumer-owned policy
 
 `dismissalProtection()` and its declaration/runtime metadata have been removed. Departure does not block routing requests, actions, branch activation, ancestor unwinds, or resets based on the current route's phase. Consumers implement whichever navigation and dismissal rules their app needs.
@@ -45,11 +47,11 @@ Any live scope can issue commands while covered. Route resolution can reject for
 
 Native gesture policy also belongs to the destination implementation, including any presenting ancestor whose dismissal would remove the flow. A consumer's `interactiveDismissDisabled` modifier does not block router commands. Native binding write-back and owner callbacks reconcile the exact occurrence being dismissed, with ordinary before-commit notifications and stale-instance checks.
 
-Retain source-lifetime, cancellation, declaration-conflict, host-readiness, and native-completion checks. These protect routing consistency, not an application dismissal policy. Requests waiting for an operation or native host recheck source and declaration eligibility before continuing. There is no unlock queue or covered-request policy.
+Retain source-lifetime, cancellation, declaration-conflict, host-readiness, and native-completion checks. These protect routing consistency, not an application dismissal policy. The caller must be live through acceptance. After acceptance, delayed insertion rechecks the matched presenter and declaration. Crawlback can remove the caller. There is no unlock queue or covered-request policy.
 
 ## One tree and one window
 
-The routing owner retains one immutable tree. Captured targets hold presenting and declaring scopes; delayed insertion checks live membership. Native presentation binds directly to its scope and style, retaining only the exact `PresentedRoute` while SwiftUI renders its ordinary `RouteView`.
+The routing owner keeps a fixed map and one changing navigation tree. Captured targets hold presenting and declaring scopes; delayed insertion checks live membership. Native presentation binds directly to its scope and style, retaining only the exact `PresentedRoute` while SwiftUI renders its ordinary `RouteView`.
 
 Global sheets and covers use the existing SwiftUI modal adapters in the same window. UIKit fade covers use `fullScreenCover`, a clear presentation background, and opacity-scoped animation. Native lifetime, outgoing occurrences, instance checks, fade completion, push-host placement, and the iOS 17 push workaround remain necessary.
 

@@ -9,7 +9,7 @@
 
 `Departure` is a SwiftUI routing framework with composable route maps and scoped navigation.
 
-Declare where routes can appear in a map. Each destination gets a router for its place in the navigation tree. Present a route to move forward, or unwind a destination to close it and its children.
+A route is a value. A map says where that value can appear. A destination builder turns it into a view. Call `await router.present(route)` from the screen that wants to navigate. Departure finds the declaration and makes the necessary path changes.
 
 - Push, replace, sheet, and cover destinations.
 - Keep domain routes independent of feature views.
@@ -30,13 +30,15 @@ let routes = RootRouteMap {
 
 ## Install
 
-Departure requires Swift 6.3+, iOS 17+, or macOS 14+.
+Use Swift 6.3 or later with iOS 17+ or macOS 14+. Add Departure to your package dependencies and link the `Departure` product to the target that imports it.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/mtzaquia/departure.git", from: "3.2.1"),
+  .package(url: "https://github.com/mtzaquia/departure.git", from: "3.3.2"),
 ]
 ```
+
+These guides describe this checkout. For the published version, see the [3.3.2 documentation](https://github.com/mtzaquia/departure/tree/v3.3.2).
 
 ## Five-minute start
 
@@ -83,13 +85,21 @@ struct HomeView: View {
 }
 ```
 
-The map owns definitions independently of mounted views. `WithRouter` and destinations bind their scopes automatically. When a scope declares pushes, explicitly supply `NavigationStack { content.routing() }`, placing `.routing()` on the root content inside the stack. Destinations choose their containers explicitly.
+Tap **Settings** to present the sheet. **Done** closes that exact visit. `WithRouter` installs the map once and supplies a scoped router to the views inside it.
 
-Route maps separate type-only declarations from [composable destination bindings](docs/routing.md#compose-destination-bindings). A root-only `GlobalMap` makes shared destinations available from every live scope. See [global routes](docs/global-routes.md) for the 2FA and passcode example.
+## Which call should I make?
 
-**Present a sibling in one call.** If B declares pushes for C and D, calling `await router.present(D())` from C takes `A → B → C` to `A → B → D`. Departure [crawls back to B automatically](docs/routing.md#present-a-sibling-by-crawling-back). You can skip the manual unwind.
+| Goal | Start with |
+| --- | --- |
+| Show a destination declared here or by an ancestor | `await router.present(route)` |
+| Choose a particular tab or split column | `await router.branch(tab).present(route)` |
+| Close this destination | `@UnwindRoute private var close` and `await close()` |
+| Close the enclosing sheet or cover, including its pushed screens | `await router.unwind(.nearestModal)` |
+| Start from an external event | Keep a `RootRouter` and choose [the root or foreground](docs/getting-started.md#choose-a-router) |
 
-All routes, including fade covers, use ordinary presentation in the existing window and inherit the presenting SwiftUI hierarchy.
+**Present a sibling in one call.** If B declares pushes for C and D, calling `await router.present(D())` from C takes `A → B → C` to `A → B → D`. Departure [crawls back to B automatically](docs/routing.md#present-a-sibling-by-crawling-back). Unwinding C first would invalidate C’s router.
+
+**Put the host inside the stack.** When a root or destination creates its own stack for pushes, use `NavigationStack { HomeView().routing() }`. A screen already pushed into that stack can use its automatic host. See [push host placement](docs/routing.md#connect-pushes-to-a-navigation-stack).
 
 ## Documentation
 
@@ -101,11 +111,12 @@ All routes, including fade covers, use ordinary presentation in the existing win
 - [Branches](docs/branches.md) — tabs, concurrent columns, and replacement selections.
 - [Global routes](docs/global-routes.md) — shared declarations and consumer-owned dismissal rules.
 - [Diagnostics](docs/diagnostics.md) — trace the adopted map and routing decisions.
-- [Rewrite specifications](docs/specs/README.md) — agreed contracts and implementation inventory.
+- [LLM guide](llms.txt) — routing decisions and source references for coding assistants.
+- [Design history](docs/specs/README.md) — current implementation notes and archived proposals.
 
 ## Sample app
 
-Open `SampleApp/SampleApp.xcodeproj`. The app exercises tabs, concurrent split columns, replacements, actions, payloads, global 2FA, passcode protection, and nested-modal unwind snapshots.
+Open `SampleApp/SampleApp.xcodeproj` and run `SampleApp`. The [sample walkthrough](SampleApp/README.md) covers tabs, split columns, actions, typed results and shared authentication flows.
 
 ## License
 

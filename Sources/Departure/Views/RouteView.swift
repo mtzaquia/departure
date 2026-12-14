@@ -22,6 +22,7 @@
 
 import SwiftUI
 
+/// The view Departure uses to render a visit. Supply content with `RouteDestination`.
 public struct RouteView: View {
     let scope: RouteScope
     @RouterEnvironment private var router

@@ -1,0 +1,32 @@
+# Departure
+
+> SwiftUI navigation from a predefined map. Each `RootRouter` owns one live navigation tree. Start with the map, the caller’s scope and the requested route.
+
+## Before changing a call site
+
+- A declaration chooses where and how a route can appear. A `RouteDestination` supplies its view across the map. A builder alone cannot make a route reachable.
+- Use the surrounding router inside a view. For an external event, read `rootRouter.current` at dispatch time or use `rootRouter.root` for the app root. Stored scope handles expire when their visit leaves.
+- On `A → B → C`, if B declares pushes for C and D, call `await router.present(D())` from C. Departure finds B, removes C and pushes D. Adding an unwind first invalidates C’s router. A sheet can leave C underneath.
+- Keep `resolveRoute() async`. Return `.allow`, `.drop` or `.reroute(otherRoute)`. Awaiting another present on the same owner inside resolution would block the queue. Route redirects do not replay the original request.
+- Lookup precedes equality. `Equatable` can reveal an existing visit at the matched declaration. `Route.id` does not decide reuse.
+- Use `branch(id)` to choose between ambiguous entry points or reach an existing sibling flow. Departure never constructs missing parents. Use `GlobalMap` at the root for shared sheets and covers above the foreground.
+- When a destination creates a `NavigationStack`, put `.routing()` on the root content inside the stack. A completed `present` or an append log cannot prove the view appeared.
+- Use `unwind` for dismissal or a result. Presentation-driven removal skips unwind handlers. A covered scope can still issue commands. Enforce app policy in the app.
+
+## Read the checkout
+
+- [Navigation model and source pointers](CONTEXT.md)
+- [Complete setup and external links](docs/getting-started.md)
+- [Lookup, crawlback, equality and timing](docs/routing.md)
+- [Tabs and split views](docs/branches.md)
+- [Global lifetime and dismissal policy](docs/global-routes.md)
+- [Unwind targets, reset and payloads](docs/unwinding.md)
+- [Action interception and one possible retry](docs/actions.md)
+- [Log interpretation and host placement](docs/diagnostics.md)
+- [Runnable scenarios](SampleApp/README.md)
+- [Discovery and equality tests](Tests/DepartureTests/RouteDiscoveryTests.swift)
+- [Presentation completion tests](Tests/DepartureTests/RouteRequestCompletionTests.swift)
+- [Reset tests](Tests/DepartureTests/ResetToRootTests.swift)
+- [Global route tests](Tests/DepartureTests/GlobalMapTests.swift)
+
+The design records in `docs/specs` include superseded proposals. For the current API use the guides, `Sources/Departure` and the tests at the same revision.

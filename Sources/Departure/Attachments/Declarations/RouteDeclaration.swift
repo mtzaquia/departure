@@ -94,6 +94,7 @@ public struct RouteScopeDeclaration: Sendable, Hashable {
 
 }
 
+/// A declaration that contributes presentation rules to a route map.
 public protocol RouteDeclaration {
     var _routeDeclarations: [AnyRouteDeclaration] { get }
 }

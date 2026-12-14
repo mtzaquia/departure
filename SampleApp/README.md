@@ -1,16 +1,25 @@
 # Departure Sample App
 
+Run `SampleApp` in `SampleApp.xcodeproj`. The [route map](SampleApp/Routes.swift) declares each screen and its children. The [URL parser](SampleApp/DeepLinks.swift) chooses a starting router. The [app entry point](SampleApp/SampleApp.swift) issues the request.
+
+| Try this | What to watch |
+| --- | --- |
+| Open Profile while signed out | Profile redirects to Login. The [login flow](SampleApp/Views/LoginView.swift) explicitly resumes the saved route after success. |
+| In Settings, tap **Authentication push**, then **Root settings push** | [Authentication](SampleApp/Views/AuthenticationSettingsView.swift) calls `present(LocalDetailRoute())`. Departure [crawls back](../docs/routing.md#present-a-sibling-by-crawling-back) to Settings and pushes Local Detail. Back returns to Settings. |
+| Launch with `--scenario=global-routes` | Explore [global presentation](SampleApp/Views/GlobalRoutesProbe.swift) and dismissal in the existing window. |
+| Open the split-view lab | [Replace a selection](SampleApp/Views/SplitBranchesView.swift) while retaining the other columns. |
+
 ## Push host placement probes
 
 Launch with `--push-host-probe=<scenario>` to exercise navigation host placement through the public API. The controls open sheets, slide and fade covers with their own path-bound stacks, push two levels, unwind, and push again. The first pushed destination deliberately omits `.routing()`.
 
 | Scenario | Shape |
 | --- | --- |
-| `explicit` | `WithRouter { NavigationStack { Root().routing() } }`; also opens modal-owned stacks and plain modals. |
-| `outer` | `NavigationStack { WithRouter { Root() } }`, using an automatic host. |
-| `missing` | `WithRouter { NavigationStack { Root() } }`; a push reports the required stack-side `.routing()` placement. |
+| `explicit` | `WithRouter(routes: routes) { NavigationStack { Root().routing() } }` · also opens modal-owned stacks and plain modals. |
+| `outer` | `NavigationStack { WithRouter(routes: routes) { Root() } }`, using an automatic host. |
+| `missing` | `WithRouter(routes: routes) { NavigationStack { Root() } }` · a push reports the required stack-side `.routing()` placement. |
 | `late` | The missing-host shape with an install button that adds `.routing()` inside the stack after a push is pending. |
-| `handover` | The outer-stack shape with a removable explicit host; remove it to exercise automatic takeover. |
+| `handover` | The outer-stack shape with a removable explicit host · remove it to exercise automatic takeover. |
 | `branch` | Two tab branches with their own stacks, `.routing(branchValue)`, and container selection. |
 
 **Read console** queries the whole process log, including `com.apple.SwiftUI` and `eu.lelfe.departure`. The UI tests assert zero misplaced-navigation warnings and attach the captured console for each scenario. A launch option alone selects a fixture; ordinary launches keep the route lab below.
@@ -19,7 +28,7 @@ Launch with `--push-host-probe=<scenario>` to exercise navigation host placement
 
 ## Route lab
 
-The sample app registers the `departure-sample` URL scheme so every sample `Route` can be created from a URL and requested through `Router.present(_:)`.
+The sample registers `departure-sample` for the routes in the [catalogue](#deep-link-catalogue). Enter Landing first for the Home and Settings examples.
 
 Open a link in the booted simulator with:
 
@@ -27,9 +36,11 @@ Open a link in the booted simulator with:
 xcrun simctl openurl booted 'departure-sample://route/message'
 ```
 
-Deep links use the routing graph exactly as it currently exists. The app does not unwind, reset tabs, or construct presentation stacks itself. The nearest eligible mapped declaration therefore continues to decide the presentation owner and style. Open links whose owner is `Landing` after entering the sample, and open nested links while their owner is presented.
+The sample starts from its active router or `rootRouter.current`. It explicitly targets Home or Settings for branch links, including Settings for `pending-global` and the reroute chain. Other links use the starting router directly. A global declaration is available everywhere, but this sample’s explicit Settings handle still requires Landing.
 
-Each concrete route also has a failable `init?(url:)` through `SampleDeepLinkRoute`:
+Departure uses the existing tree. For example, open Dismiss Probe before Nested Modal. A URL cannot construct a missing parent. The [routing guide](../docs/routing.md#find-the-nearest-eligible-declaration) explains which declaration wins.
+
+Routes conforming to `SampleDeepLinkRoute` also provide a failable initializer.
 
 ```swift
 let url = URL(string: "departure-sample://route/message")!
@@ -40,34 +51,34 @@ let route = MessageRoute(url: url)
 
 | Route | URL | Declaration context / result |
 | --- | --- | --- |
-| `LandingRoute` | `departure-sample://route/landing` | Start |
-| `StartInfoRoute` | `departure-sample://route/start-info` | Start |
-| `LoginRoute` | `departure-sample://route/login` | Router root; global cover |
-| `LoginReplacementRoute` | `departure-sample://route/login-replacement` | Router root; global cover above the current flow |
-| `LoginDetailRoute` | `departure-sample://route/login-detail` | Login; push |
-| `LoginNoticeRoute` | `departure-sample://route/login-notice` | Login; local sheet in the global flow |
-| `ProfileRoute` | `departure-sample://route/profile` | Home branch; reroutes to Login while signed out |
-| `AuthenticationSettingsRoute` | `departure-sample://route/authentication-settings` | Settings branch; push |
-| `LocalDetailRoute` | `departure-sample://route/local-detail` | Settings branch; local push that shares its scope with inherited push hosts |
-| `TopLevelSheetRoute` | `departure-sample://route/top-level-sheet` | Nearest eligible mapped declaration; normally Landing |
-| `TopLevelCoverRoute` | `departure-sample://route/top-level-cover` | Landing; cover |
-| `TopLevelReplacementCoverRoute` | `departure-sample://route/top-level-replacement-cover` | Landing; replacement cover |
-| `GlobalPassthroughSheetRoute` | `departure-sample://route/global-passthrough-sheet` | Router root; global sheet with background interaction |
-| `GlobalScrimSheetRoute` | `departure-sample://route/global-scrim-sheet` | Router root; blocking global sheet |
-| `PendingGlobalRoute` | `departure-sample://route/pending-global` | Router root; global cover |
-| `NavigationBarFadeOcclusionRoute` | `departure-sample://route/navigation-bar-fade-occlusion` | Home branch; fade cover |
-| `LifecycleTeardownRoute` | `departure-sample://route/lifecycle-teardown` | Home branch; routed `ScrollView` lifecycle regression fixture |
-| `AppearanceSettingsRoute` | `departure-sample://route/appearance-settings` | Settings branch; push |
-| `AlertRoute` | `departure-sample://route/alert` | Router root; global fade cover |
-| `PasscodeRoute` | `departure-sample://route/passcode` | Router root; fade cover whose gestures are controlled by the sample |
-| `PasscodeOverlayRoute` | `departure-sample://route/passcode-overlay` | Router root; ordinary global overlay |
-| `MessageRoute` | `departure-sample://route/message` | Home branch; fade cover |
-| `DismissProbeRoute` | `departure-sample://route/dismiss-probe` | Home branch; sheet |
-| `NestedModalRoute` | `departure-sample://route/nested-modal` | Dismiss Probe; nested sheet |
-| `SettingsModalRoute` | `departure-sample://route/settings-modal` | Settings branch; sheet |
+| `LandingRoute` | `departure-sample://route/landing` | Start · cover |
+| `StartInfoRoute` | `departure-sample://route/start-info` | Start · sheet with compact cover adaptation |
+| `LoginRoute` | `departure-sample://route/login` | Router root · global cover |
+| `LoginReplacementRoute` | `departure-sample://route/login-replacement` | Router root · global cover above the current flow |
+| `LoginDetailRoute` | `departure-sample://route/login-detail` | Login · push |
+| `LoginNoticeRoute` | `departure-sample://route/login-notice` | Login · local sheet in the global flow |
+| `ProfileRoute` | `departure-sample://route/profile` | Home branch · sheet, redirects to Login when signed out |
+| `AuthenticationSettingsRoute` | `departure-sample://route/authentication-settings` | Settings branch or Appearance Settings · push |
+| `LocalDetailRoute` | `departure-sample://route/local-detail` | Settings branch · push |
+| `TopLevelSheetRoute` | `departure-sample://route/top-level-sheet` | Authentication Settings when reached from that flow, otherwise Landing |
+| `TopLevelCoverRoute` | `departure-sample://route/top-level-cover` | Landing · cover |
+| `TopLevelReplacementCoverRoute` | `departure-sample://route/top-level-replacement-cover` | Landing · ordinary cover |
+| `GlobalPassthroughSheetRoute` | `departure-sample://route/global-passthrough-sheet` | Router root · global sheet with background interaction |
+| `GlobalScrimSheetRoute` | `departure-sample://route/global-scrim-sheet` | Router root · blocking global sheet |
+| `PendingGlobalRoute` | `departure-sample://route/pending-global` | Router root · global cover requested through Settings |
+| `NavigationBarFadeOcclusionRoute` | `departure-sample://route/navigation-bar-fade-occlusion` | Home branch · fade cover |
+| `LifecycleTeardownRoute` | `departure-sample://route/lifecycle-teardown` | Home branch · push with a `ScrollView` lifecycle probe |
+| `AppearanceSettingsRoute` | `departure-sample://route/appearance-settings` | Settings branch · push |
+| `AlertRoute` | `departure-sample://route/alert` | Router root · global fade cover |
+| `PasscodeRoute` | `departure-sample://route/passcode` | Router root · fade cover whose gestures are controlled by the sample |
+| `PasscodeOverlayRoute` | `departure-sample://route/passcode-overlay` | Router root · global fade cover |
+| `MessageRoute` | `departure-sample://route/message` | Home branch · fade cover |
+| `DismissProbeRoute` | `departure-sample://route/dismiss-probe` | Home branch · sheet |
+| `NestedModalRoute` | `departure-sample://route/nested-modal` | Dismiss Probe · nested sheet |
+| `SettingsModalRoute` | `departure-sample://route/settings-modal` | Settings branch · sheet |
 | `RerouteChainStartRoute` | `departure-sample://route/reroute-chain-start` | Resolves through Intermediate to Final |
 | `RerouteChainIntermediateRoute` | `departure-sample://route/reroute-chain-intermediate` | Resolves to Final |
-| `RerouteChainFinalRoute` | `departure-sample://route/reroute-chain-final` | Settings branch; sheet |
+| `RerouteChainFinalRoute` | `departure-sample://route/reroute-chain-final` | Settings branch · sheet |
 | `DroppedRoute` | `departure-sample://route/dropped` | Deliberately drops during route resolution |
 | `UndeclaredRoute` | `departure-sample://route/undeclared` | Deliberately has no declaration and no-ops |
 

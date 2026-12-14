@@ -22,7 +22,7 @@ An endpoint reached through another branch's push history stays private to that 
 | List requests a child of a screen pushed in the selected Detail column | The child is unavailable from List. Address Detail explicitly. |
 | A caller below a global requests a child of that global | The child is available through the global's own router. |
 
-[Presentation planning](003-route-addressing.md#equality-and-existing-presentations) applies equality to the winning declaration. [Execution](../../Sources/Departure/Router/Router+RouteDeclaration.swift) activates the required branches and coordinates host readiness. The presentation owner and enclosing container can differ. This allows a push in a branch to remove a covering modal without discarding unrelated history.
+[Presentation planning](../routing.md#when-an-equal-route-is-reused) applies equality to the winning declaration. [Execution](../../Sources/Departure/Router/Router+RouteDeclaration.swift) activates the required branches and coordinates host readiness. The presentation owner and enclosing container can differ. This allows a push in a branch to remove a covering modal without discarding unrelated history.
 
 Regression coverage lives in [RouteDiscoveryTests](../../Tests/DepartureTests/RouteDiscoveryTests.swift), [ScopedRouterTests](../../Tests/DepartureTests/ScopedRouterTests.swift) and [NestedBranchLookupTests](../../Tests/DepartureTests/NestedBranchLookupTests.swift).
 

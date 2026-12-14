@@ -1,5 +1,7 @@
 # Route lookup and navigation semantics
 
+> Historical design record. See [the navigation model](../../CONTEXT.md) for current behavior.
+
 Status: Retained behavior implemented on `zaquia/predefined-route-maps`; validation is recorded in specification 4.
 
 Route discoverability remains exactly as it is today. The meaningful changes are predefined map declarations and typed route destinations. The map changes where definitions live and how they bind to views; it does not change which declarations a request can discover or how lookup chooses among them.

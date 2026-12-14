@@ -1,5 +1,7 @@
 # Route destinations and context
 
+> Historical design record. See [the navigation model](../../CONTEXT.md) for current behavior.
+
 Status: Implemented on `zaquia/predefined-route-maps`; validation is recorded in specification 4.
 
 The destination API passes route data and presentation context directly to view building. A destination should be able to use its scope's unwind action, inspect how it was presented, and read environment values without introducing a view solely to capture those values.

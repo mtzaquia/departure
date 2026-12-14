@@ -1,6 +1,8 @@
 # Routing
 
-A map describes where route values can be presented. `router.present(...)` resolves the value, finds the nearest eligible declaration, and coordinates the transition.
+Follow a presentation in three steps. Departure [resolves the value](#resolve-guarded-routes-and-stop-at-equality), [finds the declaration](#find-the-nearest-eligible-declaration), then keeps, reveals or creates a visit. The caller supplies the value. The winning declaration determines the presentation style.
+
+To open another screen from the same flow, [present the sibling directly](#present-a-sibling-by-crawling-back). To dismiss a flow or deliver a result, [unwind](unwinding.md).
 
 ## Supply a destination from a feature
 
@@ -24,7 +26,7 @@ public enum SettingsFeature {
 }
 ```
 
-Declare the route type in the map, then supply the feature builder through `destinations:`:
+In the app target, declare the route type and supply the feature builder through `destinations:`.
 
 ```swift
 RootRouteMap {
@@ -34,11 +36,11 @@ RootRouteMap {
 }
 ```
 
-No fallback view or retroactive conformance is needed. Builders are bound when the root is installed; their views are built later in the destination's own context.
+The domain module owns the route. The feature supplies the view. Departure binds the builder when the root is installed and evaluates it later in the destination’s context.
 
 ## Compose destination bindings
 
-A feature map can describe routes implemented by other modules and supply only its own builders. The enclosing map completes the missing bindings:
+A feature map can describe routes implemented by other modules and supply only its own builders. The enclosing map can complete the missing bindings. Here the settings view supplies a stack with `.routing()` inside it so it can push the profile.
 
 ```swift
 let settings = RouteMap {
@@ -52,11 +54,11 @@ let settings = RouteMap {
 let routes = RootRouteMap {
   settings
 } destinations: {
-  ProfileFeature.destinations
+  ProfileFeature.destination
 }
 ```
 
-`RouteDestinations` composes individual typed builders and other destination collections, including conditionals and loops:
+`RouteDestinations` combines typed builders and other collections. It accepts conditionals and loops.
 
 ```swift
 let destinations = RouteDestinations {
@@ -65,9 +67,17 @@ let destinations = RouteDestinations {
 }
 ```
 
-All destination contributions from the composed tree form one catalog when the root is installed, including contributions from inactive branches and unpresented destination children. Each route type accepts one destination value. Reusing that value, its copies, or a collection containing it is allowed. Distinct values for the same type report a diagnostic and disable that binding throughout the tree, regardless of composition order. There is no map-specific override precedence. Collections retain entries without evaluating view builders.
+The root collects builders from every map, including inactive branches and unpresented children. One feature can supply another feature’s builder. The order of contributions gives no feature priority.
 
-A registered builder does not declare a route or expand route discoverability. Missing builders are diagnosed during root installation. Requests matching an unbound declaration leave navigation unchanged and do not fall back to another declaration of that type.
+| Map configuration | What happens |
+| --- | --- |
+| A builder exists without a declaration | The route stays unavailable. A declaration gives the route a place to appear. |
+| A declaration has no builder | Departure warns at setup. A matching request stops before changing the path or selection. |
+| Several maps contribute the same `RouteDestination` value or copies of it | They share one builder. Constructing a second value creates a distinct builder even if the closures look identical. |
+| Two distinct builders serve one route type | The type is disabled across the whole root map. |
+| Two declarations of one type share a scope | That key conflicts in this scope. Lookup stops there. |
+| Different local scopes declare the same type | Each placement can choose its own style and children. All share the builder. |
+| A type is both global and local | Both uses conflict, even if the local declaration is nested inside a global. |
 
 ## Choose a style and children
 
@@ -94,9 +104,9 @@ RootRouteMap {
 | `Sheet` | Presents a sheet, optionally adapting to a cover in compact size classes. |
 | `Cover` | Presents a cover, using `.slide` by default or `.fade`. |
 
-All four declarations accept route types and optional child declarations. View builders belong in `destinations:`. Destinations explicitly construct stacks when needed. A replacement clears its descendants and keeps other branch paths. Fade covers use the presenting SwiftUI hierarchy in the existing window, with staged native completion.
+All four declarations take a route type and optional children. Put builders in `destinations:`. Changing a replacement clears its descendants and keeps other branch paths. On iOS, covers use the existing window. On macOS, covers appear as sheets.
 
-Use `compactAdaptation: .cover` when the same sheet should fill a compact presentation, such as an iPhone, and remain a sheet in a regular presentation, such as an iPad:
+On iOS, use `compactAdaptation: .cover` for a full-screen presentation when either size class of the presenter is compact.
 
 ```swift
 Sheet(SettingsRoute.self, compactAdaptation: .cover) {
@@ -104,13 +114,13 @@ Sheet(SettingsRoute.self, compactAdaptation: .cover) {
 }
 ```
 
-The default is `.none`, keeping sheet presentation in compact size classes. `.cover` uses the system's slide-up presentation with no transition parameter. Adaptation follows either of the presenter's compact size classes, including compact iPad windows; it does not inspect the device type or change the route tree. The `routePresentation` environment value reports `.cover(.slide)` while adapted and updates as size classes change. Local and global sheets use the same behavior.
+The default `.none` keeps the sheet. With `.cover`, the effective style changes to `.cover(.slide)` in a compact layout, including a narrow iPad window. The declaration, children and route identity stay the same. Local and global sheets follow the same rule.
 
 Reusable `RouteMap` values compose in ordinary builders. `ModalRouteMap` composes sheets and covers and can supply destination builders. A root-only `GlobalMap` accepts modal declarations and modal maps; its entries' children accept ordinary declarations and maps. Global entries are available from every live scope. See [global routes](global-routes.md).
 
 ## Connect pushes to a navigation stack
 
-Put `.routing()` on the content **inside** a stack that your root view or destination creates:
+Put `.routing()` on the root content **inside** a stack that your root view or destination creates.
 
 ```swift
 WithRouter(routes: appRoutes) {
@@ -123,7 +133,7 @@ WithRouter(routes: appRoutes) {
 
 Use the same placement in a sheet or cover destination, including stacks that bind their own path or declare native value destinations. `WithRouter` and `RouteView` bind scopes automatically, but an outside modifier cannot install a push destination inside a stack created by its content. On iOS, a push requested from that outside automatic host logs a Departure warning showing the required placement.
 
-A pushed destination already inside its parent's stack can declare push children without calling `.routing()`: its automatic host uses the surrounding stack. `NavigationStack { WithRouter(routes: appRoutes) { RootView() } }` also uses the surrounding stack. Sheet and cover destinations without push children do not need a stack.
+A pushed destination already inside its parent's stack can declare push children without calling `.routing()`. Its automatic host uses the surrounding stack. `NavigationStack { WithRouter(routes: appRoutes) { RootView() } }` also uses the surrounding stack. Sheet and cover destinations without push children do not need a stack.
 
 The map decides which scope owns a destination. A **host** is the place where SwiftUI displays it. If SwiftUI replaces the host, the existing visit keeps its identity. A dismissal from the old host cannot close the visit on its replacement.
 
@@ -135,7 +145,7 @@ If you request a push before the automatic host joins its stack, Departure can d
 
 ## Use destination context
 
-The builder receives route data and `RouteContext`:
+The builder receives route data and a `RouteContext` for this visit.
 
 ```swift
 RouteDestination(EditorRoute.self) { route, context in
@@ -151,11 +161,11 @@ RouteDestination(EditorRoute.self) { route, context in
 
 The older `.style`, `.compactAdaptation`, and `.isGlobal` accessors remain available as deprecated compatibility shims. `.style` and `.compactAdaptation` retain the declared metadata, so an adapted sheet still reports `.sheet` through `.style`; use `.effectivePresentationStyle` for its current appearance. Replace `.isGlobal` with `.isGlobalRoute`.
 
-`context.environment` contains the values supplied to the destination and refreshes when they change. The builder can choose wrapping content directly using that context.
+Departure reevaluates the builder with a fresh `context.environment` as the environment changes. Retained copies of the context are snapshots. Read the environment in the view to follow later updates.
 
 ## Read live presentation state
 
-Departure automatically supplies `routePresentation` to each destination and its children:
+Departure supplies `routePresentation` to each destination and its children.
 
 ```swift
 struct EditorView: View {
@@ -204,7 +214,7 @@ The modifier reads the destination's live presentation state. Both `context.envi
 
 ## Present a sibling by crawling back
 
-Suppose the current path is `A → B → C`. A declares B, and B declares pushes for both C and D.
+Suppose the current path is `A → B → C`. A declares B, and B declares pushes for both C and D. The enclosing root map supplies builders for all four types.
 
 ```swift
 let routes = RouteMap {
@@ -223,7 +233,7 @@ From C, use a single call.
 await router.present(D())
 ```
 
-Departure looks for D at C, then finds it at B. It keeps the existing B, removes C and pushes D. The path is now **`A → B → D`**. The request can finish after C leaves because B owns the push.
+Departure looks for D at C, then finds it at B. It keeps the existing B, removes C and pushes D. The path is now **`A → B → D`**. The request can finish after C leaves because B owns the push. [Try it in the sample app](../SampleApp/README.md) with **Authentication push** followed by **Root settings push**.
 
 Skip the explicit `unwind`. Departure checks that D can be presented before removing C, so a missing declaration leaves C in place. Removing C as part of presentation skips C’s unwind handler. Unwinding C manually would also invalidate the router captured by C.
 
@@ -231,13 +241,15 @@ The declaration determines what changes on screen. If B declares D as a sheet in
 
 ## Find the nearest eligible declaration
 
-A global request uses the root catalog and presents above the foreground flow. For local requests, Departure searches the caller and its enclosing scopes, nearest first. A branch container and overlays on its path can address the selected branch's current destination, then the selected branch root, before the container itself. A caller in another branch can discover only the branch's root declarations.
+Departure looks up the **resolved route type**. A [global](global-routes.md) uses the root catalog and presents above the foreground. For a local route, follow these steps.
 
-If that search finds nothing, Departure checks branch roots at each enclosing container, nearest first. A selected match wins. One other matching branch opens automatically, even before its view mounts. If multiple branches tie, Departure reports the ambiguity and leaves navigation unchanged. Use `router.branch(...)` to choose one explicitly. An explicit target never falls back to siblings.
+1. Start at the caller’s live scope and walk toward the root. When reaching a container on the caller’s own path, check its selected branch’s current local destination, then the selected branch root, then the container. A sibling’s push history stays private.
+2. If the walk found nothing, check direct branch roots at each enclosing container, nearest first. Prefer a selected match. A single other match reveals that branch automatically. A tie stops the request with a warning.
+3. At any step, a conflict stops lookup. Missing builders also stop the request. Departure leaves the current path intact.
 
-Duplicate route types at one scope disable that key and stop lookup. Duplicate branch values disable that branch. Other declarations remain available.
+**Explicit targeting changes the starting point.** `router.branch(id)` starts at that branch’s current local endpoint and searches its ancestry. It skips discovery in siblings. Common ancestors remain eligible. Chain `branch(...)` for nested containers. See [branch examples](branches.md#target-a-branch).
 
-Branches share one sheet or cover at each modal level. Presenting a modal from a branch root replaces the current modal at that level and keeps pushed content. Presenting from inside a sheet or cover can add another level. See [Branches](branches.md).
+Branches share one sheet or cover at each modal level. Presenting a modal from a branch root replaces the current modal at that level and keeps pushed content. Presenting from inside a sheet or cover can add another level.
 
 ## Resolve guarded routes and stop at equality
 
@@ -250,23 +262,33 @@ struct ProtectedSettingsRoute: Route {
 }
 ```
 
-Resolution may `.allow`, `.reroute`, or `.drop`. Departure resolves every rerouted value in the same request. Keep reroute chains finite. A cycle holds the presentation queue until the requesting task observes cancellation.
+The default resolver returns `.allow`. Use `.drop` to stop the request or `.reroute(otherRoute)` to resolve another value in the same request. The redirect replaces the requested value. For example, after redirecting to Login the app decides when to request Settings again. An [action reroute](actions.md) has its own one-retry rule.
 
-A routing owner resolves one request at a time across its branches and `GlobalMap`. For example, a passcode cover requested while a deep-link resolver awaits a network response waits for its turn in the same queue. Only the latest waiting attempt is retained. An attempt superseded before admission returns without resolving. Independent unwinds can complete while a resolver is suspended.
+### What `await present` guarantees
 
-Keep `resolveRoute()` short and make the routing decision from available state. Do network requests and other slow preparation before calling `present` so they can run without occupying the presentation queue. If a resolver must await external work, bound that wait in app code. Resolution runs in the caller's task and retains its task-local values. Departure checks cancellation between reroutes. If a resolver is suspended when its caller cancels, the resolver must return before Departure can release its turn.
+- **While resolving**, one caller owns the resolver through the entire chain. Only the newest request waiting to start survives. A superseded waiter never runs its resolver. Globals share this queue. An independent unwind can proceed during resolution.
+- **Before acceptance**, Departure checks the live source, declaration, builder and branch eligibility. A missing, conflicting or dropped route leaves an older accepted insertion alone.
+- **After acceptance**, the matched presenter can finish even if crawlback removes the caller. A newer request may resolve during native teardown or a branch switch. A slow resolver or a no-op that leaves selection unchanged preserves the pending insertion. A newer accepted replacement can supersede it. Cancelling a pending insertion leaves any committed removal intact.
+- **On return**, the request has finished, including any required teardown and waiting for the presenting host. `present` returns `Void`. A dropped or cancelled request also returns. SwiftUI may still need to mount or animate the destination. Use the destination’s `.task` for work that needs its view.
 
-An accepted presentation can wait for native teardown or its parent host while a newer request resolves. The newer request supersedes it only after resolution and validation against the live navigation tree. A dropped or otherwise rejected request leaves the accepted insertion pending. If the accepted presentation is ready while the newer request is still resolving, it inserts first. `await router.present(...)` completes after insertion, reuse, or rejection, without waiting for SwiftUI to display the destination.
+`resolveRoute()` is async and runs in the caller’s task. It can await an app decision. Keep redirect chains finite and respect cancellation, especially around network work. Departure checks cancellation between redirects. A suspended resolver holds its turn until it returns. Return `.reroute` to redirect within a resolver. Awaiting a second `present` on the same owner from inside the resolver would wait for the turn you already hold.
 
-Make a route `Equatable` when its value identifies a destination. Departure chooses the declaration first, then compares values. An equal visit at that declaration keeps its identity. If another screen is above it on the path, Departure unwinds back to it. Routes without `Equatable` create a new visit on each accepted presentation.
+### When an equal route is reused
 
-For example, the root might push `Profile(userID: 42)` while an editor presents the same value in a sheet. A request from the root uses the push declaration, even while the sheet is visible. The same rule applies to `Replace`. An equal push elsewhere cannot satisfy a replacement.
+Departure first finds the declaration, then compares values using `Equatable`. The default `Route.id` identifies the type. It does not decide reuse. For a local declaration, Departure compares the visit in that presenter’s matching slot. For a global, it looks along the foreground ancestry.
 
-Removal performed to present a route does not invoke unwind handlers. This includes ancestor crawlback, equality reuse, and replacement. The retained equal destination keeps its existing route value and view instance.
+| Match | Result |
+| --- | --- |
+| Equal value at the current placement with no screen to remove | Keep the current visit. |
+| Equal value at the matched placement with screens above it | Reveal that visit and remove the descendants on the affected path. |
+| Equal value at a different placement | Follow the matched declaration. A push cannot satisfy a sheet or replacement declared elsewhere. |
+| Unequal value or a route without `Equatable` | Create a new visit when accepted. |
+
+Reusing a visit keeps its original route value. Include a field in equality if changing it should create a fresh visit. SwiftUI can recreate a view when the host changes. Presentation-driven removal skips unwind handlers, including crawlback, reuse and replacement.
 
 ## Observe route phase
 
-Read `@Environment(\.routePhase)` to determine whether a scope is a current endpoint of a participating path in the current modal subtree. Concurrent branches may each have an active endpoint. A shared modal makes scopes outside its subtree inactive; scopes outside that subtree and removed scopes are inactive.
+Read `@Environment(\.routePhase)` to check whether a scope is an endpoint of a participating path in the current modal subtree. Concurrent branches can each have an active endpoint. A modal makes scopes outside its subtree inactive.
 
 Live membership and phase answer different questions. Live scopes may issue commands, including inactive ancestors and unselected branches. Removed scopes cannot. Neither command eligibility nor phase requires a mounted host, and phase does not imply focus or physical visibility.
 

@@ -20,14 +20,15 @@
 //  SOFTWARE.
 //
 
-/// Owns one routing container and its global transition coordinator.
+/// Owns one navigation tree. Keep this value stable when supplying it to `WithRouter`.
 public struct RootRouter {
     let engine: RouterEngine
 
+    /// Creates an independent owner that adopts its map from `WithRouter`.
     public init() { engine = RouterEngine() }
     init(engine: RouterEngine) { self.engine = engine }
 
-    /// Captures the current foreground scope for ordinary navigation.
+    /// Captures the foreground scope at access time. Read again to follow a later visit.
     public var current: Router { Router(engine: engine, scope: engine.currentRouteScope) }
 
     /// Captures the permanent application root for external navigation.

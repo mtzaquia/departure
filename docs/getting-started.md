@@ -1,8 +1,10 @@
 # Getting started
 
-Departure separates domain route data, feature destination builders, and a persistent map. Views connect presentation to their mapped scope.
+The [five-minute start](../README.md#five-minute-start) opens a sheet. Here is a complete push example with two entry points. A button opens a profile from the current view. An incoming URL uses the application root.
 
-## Define route data and a destination
+## Set up the map and stack
+
+Use `ProfileRoot` as your window’s content. The URL example assumes the app has registered `profiles` as a URL scheme.
 
 ```swift
 import Departure
@@ -14,76 +16,67 @@ struct ProfileRoute: Route, Equatable {
 
 @MainActor
 enum ProfileFeature {
-  static let destination = RouteDestination(ProfileRoute.self) { route, context in
-    ProfileView(userID: route.userID, close: context.unwindRoute)
+  static let routes = RouteMap {
+    Push(ProfileRoute.self)
+  } destinations: {
+    RouteDestination(ProfileRoute.self) { route, context in
+      VStack {
+        Text("Profile \(route.userID)")
+        Button("Close") {
+          Task { await context.unwindRoute() }
+        }
+      }
+    }
+  }
+}
+
+struct ProfileRoot: View {
+  @State private var owner = RootRouter()
+  private let routes = RootRouteMap { ProfileFeature.routes }
+
+  var body: some View {
+    WithRouter(routes: routes, router: owner) {
+      NavigationStack {
+        ProfileList().routing()
+      }
+    }
+    .onOpenURL { url in
+      guard url.scheme == "profiles", url.host == "user",
+            let id = url.pathComponents.dropFirst().first else { return }
+      Task { await owner.root.present(ProfileRoute(userID: id)) }
+    }
+  }
+}
+
+struct ProfileList: View {
+  @Environment(\.router) private var router
+
+  var body: some View {
+    Button("View profile") {
+      Task { await router.present(ProfileRoute(userID: "42")) }
+    }
   }
 }
 ```
 
-`RouteDestination` associates the route type with a view builder. The route can live in a Domain module; the feature imports it without adding a conformance or extension to the domain type.
+Tap **View profile** or open `profiles://user/42`. Both requests reach the same push declaration. Opening that URL again while profile 42 is current keeps the existing visit because the route is `Equatable`. Opening profile 43 from the root replaces the old profile at that position.
 
-## Compose the map
+## Choose a router
 
-```swift
-let profileRoutes = RouteMap {
-  Push(ProfileRoute.self)
-} destinations: {
-  ProfileFeature.destination
-}
+| Where the command starts | Handle | What it captures |
+| --- | --- | --- |
+| A SwiftUI view | `@Environment(\.router)` | The view’s surrounding scope. Outside `WithRouter` the handle is inactive. |
+| A destination builder | `context.router` | This particular visit. `context.unwindRoute` dismisses it. |
+| A URL or notification | `owner.root` | The permanent application root. It can reach root declarations and eligible branch entries. |
+| Work that should start at the front | `owner.current` | The foreground scope at the moment you read the property. |
+| A particular tab or column | `router.branch(id)` | The nearest enclosing branch container and the requested branch. |
 
-let appRoutes = RootRouteMap {
-  profileRoutes
-  Sheet(SettingsRoute.self) {
-    Push(AdvancedSettingsRoute.self)
-  }
-} destinations: {
-  SettingsFeature.destination
-  SettingsFeature.advancedDestination
-}
-```
+A `Router` is a weak handle. Saving `owner.current` captures one scope. Read it again when you need the new foreground. A removed visit cannot issue another command. A [branch handle](branches.md#target-a-branch) can outlive the requesting visit while its container survives.
 
-A nested builder declares routes available in that destination's scope. Inserting a `RouteMap` contributes its definitions without introducing another scope. Definitions are fixed for the routing owner's lifetime; view rebuilds do not add or remove them.
+## Know what stays fixed
 
-Feature maps can supply some or all of their destination builders. All contributions form one catalog for the complete root tree, and the root can supply missing destinations. Reusing the same destination value across maps is allowed. Distinct values for one route type conflict throughout the tree; no map overrides another. Binding runs when the root is installed, before views mount. Missing builders report diagnostics and block presentation through their declarations without changing navigation.
+- `WithRouter` adopts the first map for its view identity. Omit the explicit `RootRouter` if all navigation starts inside the view hierarchy. When supplying one, keep it stable. It keeps its first map across updates.
+- A `RouteMap` contributes declarations to the receiving scope. Inserting a map creates no screen. Builders from the entire root form [one destination catalog](routing.md#compose-destination-bindings). A builder can come from a different module than its route.
+- `WithRouter` and routed destinations bind their scopes automatically. If that content creates a `NavigationStack`, put `.routing()` on the root content **inside** it. An already-pushed view can use the surrounding stack. Sheets and covers need a stack only for their own navigation.
 
-## Bind views and request routes
-
-```swift
-WithRouter(routes: appRoutes) {
-  NavigationStack {
-    HomeView()
-      .routing()
-  }
-}
-
-// In HomeView:
-@Environment(\.router) private var router
-
-Button("View profile") {
-  Task { await router.present(ProfileRoute(userID: "42")) }
-}
-```
-
-`WithRouter` binds the root automatically. Every destination receives its own bound scope. For pushes, explicitly provide a `NavigationStack` and apply `.routing()` to its root content inside the stack. Automatic scope binding does not place presentation inside your navigation container.
-
-When SwiftUI installs a `WithRouter` without an explicit `RootRouter`, Departure creates its router and compiles the map once for that view identity. Parent updates keep the original map and navigation state. If you supply a `RootRouter`, keep it stable across updates. It keeps the first map it receives.
-
-Use `.routing()` inside a custom container when it should own presentation or capture environment values applied within that container. It uses the same scope and takes precedence over automatic wiring.
-
-Sheets, covers, and replacements require a stack only when their content needs one. Departure never adds a navigation container to a destination.
-
-An environment router captures the view's scope. Stored copies retain that origin and become inactive when it leaves the graph. Outside `WithRouter`, commands do nothing.
-
-For deep links and notifications, keep an explicit owner and capture the application root when issuing navigation:
-
-```swift
-@State private var rootRouter = RootRouter()
-WithRouter(routes: appRoutes, router: rootRouter) { HomeView() }
-await rootRouter.root.present(ProfileRoute(userID: "42"))
-```
-
-`RootRouter` owns the container. `Router` is a weak scope-bound handle; a saved copy does not retarget itself after suspension or removal.
-
-`root` captures the permanent application root. `current` captures the foreground scope. Both may request [global routes](global-routes.md). Consumers control their navigation and dismissal rules.
-
-Next: [Routing](routing.md)
+Continue with [Routing](routing.md) or [Branches](branches.md).

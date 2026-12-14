@@ -132,8 +132,8 @@ public extension EnvironmentValues {
     /// The current routing phase for this view's local route scope.
     ///
     /// Current endpoints in participating paths of the navigation tree read ``RoutePhase/active``.
-    /// Concurrent branches can each be active. A modal makes scopes outside its subtree
-    /// inactive; a scope outside the current modal subtree or removed from navigation is inactive.
+    /// Concurrent branches can each be active. A modal makes scopes outside its
+    /// subtree inactive. Removed scopes are also inactive.
     ///
     /// Live scopes can issue commands regardless of phase. Removed scopes cannot.
     /// Neither phase nor command eligibility requires a mounted presentation host.

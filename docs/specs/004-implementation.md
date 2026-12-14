@@ -1,5 +1,7 @@
 # Implementation architecture and simplification
 
+> Historical design record. See [the navigation model](../../CONTEXT.md) for current behavior.
+
 Status: The map rewrite, X/Y/Z ownership model, canonical host lifecycle, and ARC ownership fix are implemented on `zaquia/predefined-route-maps`. The inventory and validation below describe the implementation.
 
 The rewrite must drastically simplify Departure by removing view-lifecycle-driven route declaration management. The predefined map is the persistent source of route definitions. Views inherit and extend the path leading to their own scope, and presentation bindings project navigation state from that path.

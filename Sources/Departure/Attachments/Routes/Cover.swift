@@ -50,5 +50,6 @@ public struct Cover: RouteDeclaration, Sendable {
 }
 
 extension Cover {
+    /// The cover animation on UIKit. The default is `slide`. macOS uses native sheets.
     public enum Transition: Hashable, Sendable, CaseIterable { case slide, fade }
 }

@@ -1,30 +1,17 @@
-# Departure design specifications
+# Departure design records
 
-These specifications record the map rewrite and its subsequent changes. The usage guides in `docs/` and the sample describe the current API. Specification 11 supersedes the earlier priority-space and detached-host contracts; specifications 1–10 retain their historical context. Specification 4 records the earlier coordinate model and host lifecycle. [The navigation model](../../CONTEXT.md) explains how scopes, paths and branches work today.
+For current behavior, start with [the navigation model](../../CONTEXT.md) and [the usage guides](../../README.md#documentation). These records explain decisions at different revisions. Priority spaces, detached windows and dismissal protection have been retired.
 
-[Specification 5](005-independent-priority-spaces.md) records independent space roots and explicit owner coordination. The implementation and combined native validation are complete; its validation section records the final checks.
-
-[Specification 6](006-navigation-operations.md) records operation-owned transition coordination and the removal of separate transaction tokens, append wait records, and global snapshot identities.
-
-[Specification 7](007-behavioral-audit.md) records the historical behavioral audit from the priority-space redesign, including decisions, proposals, and verification scenarios.
-
-This work may be a full rewrite. Backward compatibility, migration shims, and retention of old implementation structures are not requirements. Carry forward the navigation principles and runtime lessons recorded here, and evaluate the new design against those deliberate requirements.
-
-The implemented redesign focuses on predefined map declarations and typed route destinations. Specification 3 records the discovery behavior retained during that rewrite. Specification 7 reopens inherited and new behavioral rules for review; its recommendations become contracts only after an explicit decision updates the owning specification.
-
-Keep each specification focused on one major part of the design. Record agreed contracts separately from open questions, and update the relevant specification when a decision changes.
-
-## Specifications
-
-1. [Route maps and view bindings](001-route-map-declarations.md) — root maps, reusable subtrees, nested declarations, root presentation priorities, routing modifiers, and branched scopes.
-2. [Route destinations and context](002-route-destinations.md) — typed destination values, domain and feature ownership, scoped actions, presentation information, and environment forwarding.
-3. [Route lookup and navigation semantics](003-route-addressing.md) — X path depth, shared Y modal lanes, Z branches, unchanged discoverability, equality, and unwinding.
-4. [Implementation architecture and simplification](004-implementation.md) — persistent definitions, accumulated view paths, binding projections, unwind plans, snapshots, and removal of declaration lifecycle machinery.
-5. [Independent priority spaces](005-independent-priority-spaces.md) — actual space roots, local root reset, navigation originating only from the top space, and explicit owner-level dismissal.
-6. [Navigation operations](006-navigation-operations.md) — one owner for each transition's plan, outgoing projections, native waits, and pending presentation, with global request sequencing.
-7. [Behavioral audit](007-behavioral-audit.md) — a historical review of discovery, equality, command authority, branches, priorities, unwinds, resolution, buffering, hooks, actions, configuration errors, and native hosting.
-8. [Branch discovery and reveal](008-branch-discovery-and-reveal.md) — automatic tab selection, access to selected flows, explicit branch addresses, and ambiguity handling.
-
-## Current global-route contract
-
-[Global maps](011-global-routes.md) replaces high/critical spaces with root-declared shared sheets and covers in the existing window. Consumers own navigation and dismissal rules; global availability grants no special protection from ordinary navigation.
+| Record | How to read it |
+| --- | --- |
+| [001 · Route maps and view bindings](001-route-map-declarations.md) | Original map design. See [routing](../routing.md) for current composition rules. |
+| [002 · Route destinations and context](002-route-destinations.md) | Original destination design. See [destination context](../routing.md#use-destination-context). |
+| [003 · Route lookup and navigation semantics](003-route-addressing.md) | Historical lookup rules. Use [current lookup](../routing.md#find-the-nearest-eligible-declaration). |
+| [004 · Implementation architecture and simplification](004-implementation.md) | Historical architecture and validation of the map rewrite. |
+| [005 · Independent priority spaces](005-independent-priority-spaces.md) | Superseded by [global routes](../global-routes.md). |
+| [006 · Navigation operations](006-navigation-operations.md) | Start with the current implementation section for request and teardown ownership. |
+| [007 · Behavioral audit](007-behavioral-audit.md) | Historical audit, including proposals and retired features. |
+| [008 · Branch discovery and reveal](008-branch-discovery-and-reveal.md) | Branch lookup decisions and validation. See [targeting](../branches.md#target-a-branch). |
+| [009 · View lifecycle and model reconciliation](009-view-lifecycle-reconciliation.md) | Start with the current implementation section for scope and view lifetimes. |
+| [010 · Push host placement](010-push-host-placement.md) | SwiftUI reproduction and host placement checks. See [stack setup](../routing.md#connect-pushes-to-a-navigation-stack). |
+| [011 · Global maps](011-global-routes.md) | Global presentation design. See [current dismissal behavior](../unwinding.md#what-happens-when-a-route-leaves). |

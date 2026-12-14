@@ -31,13 +31,16 @@ public extension View {
     func routing() -> some View { modifier(RoutingModifier()) }
 
     /// Connects a branch's content to its predefined scope.
+    /// Place this on the root content inside the branch's stack, for example
+    /// `NavigationStack { HomeView().routing(Tab.home) }`.
     /// When the branch is missing, the content inherits the parent scope and a warning is emitted.
     func routing<Branch: Hashable & Sendable>(_ branch: Branch) -> some View {
         modifier(BranchRoutingModifier(branch: AnyHashable(branch)))
     }
 
     /// Connects a branch container's presentation and selection to its mapped scope.
-    /// Use exactly one selection binding per container. Its `Branch` values must
+    /// Apply this to the container, such as a `TabView`. It also supplies the
+    /// container's routing host. Use one selection binding per container. Branch values must
     /// be representable by the binding's selection type.
     func routing<Selection: Hashable & Sendable>(branch selection: Binding<Selection>) -> some View {
         modifier(RoutingModifier(host: .branch(AnyRouteBranchSelection(selection))))

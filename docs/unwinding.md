@@ -2,15 +2,12 @@
 
 To open a sibling destination, call `await router.present(...)` directly. Departure can [crawl back to the enclosing declaration](routing.md#present-a-sibling-by-crawling-back) and present the destination in one request. Use an explicit unwind when you want to dismiss a flow or return a value.
 
-Use `@UnwindRoute` to read a captured action, or call `router.unwind` to choose a boundary when issuing a command. Both accept `Router.UnwindTarget`:
+Choose when to find the dismissal boundary. Both forms use `Router.UnwindTarget`.
 
-```swift
-@UnwindRoute(.nearestModal) private var unwindModal
-
-// Either call dismisses the nearest sheet or cover, including its pushed screens.
-await unwindModal()
-await router.unwind(.nearestModal)
-```
+| When to choose | Example |
+| --- | --- |
+| Capture the boundary when the view reads it | Declare `@UnwindRoute(.nearestModal) private var unwindModal` and call `await unwindModal()` later. |
+| Look up the boundary from a router when issuing the command | Call `await router.unwind(.nearestModal)`. |
 
 | Policy | Result |
 | --- | --- |
@@ -73,10 +70,9 @@ struct CheckoutConfirmationView: View {
 }
 ```
 
-Use the same route type with the router's `from:` overload:
+To choose the boundary at call time and send a result, use the router’s `from:` overload.
 
 ```swift
-await router.unwind(from: CheckoutRoute.self)
 await router.unwind(from: CheckoutRoute.self, payload: CheckoutResult.completed)
 ```
 
@@ -90,22 +86,16 @@ Consumers control whether to request dismissal and whether gestures are enabled 
 
 ## Reset navigation to the application root
 
-Use a reset to clear navigation while retaining the application root:
+Call `await router.resetToRoot()` to return to the app root. To send a result, use `await router.resetToRoot(payload: SaveResult.saved)`. Reset is available on `Router`.
 
-```swift
-await router.resetToRoot()
-await router.resetToRoot(payload: SaveResult.saved)
-```
-
-A reset includes global presentations. Reset is a router command; it is not an `@UnwindRoute` policy.
-
-The captured source must be live. Empty navigation and removed sources return `false`. If a reset removes the requesting route, it looks for that route's handler from its nearest surviving ancestor up to the application root. A branch root that survives can handle the result. A reset from `rootRouter.root` clears navigation without delivering route results. Accepted resets finish after native teardown.
-
-Reset removes every branch owned by a removed container. Inactive pushes survive only in branches owned by the retained application root.
+- The root path, participating branches (including concurrent columns) and globals clear.
+- Inactive pushes can survive in retained branches. Removing a container removes **all** its branches.
+- A removed source or nothing to clear returns `false`, including when only inactive pushes remain. An accepted reset waits for native teardown.
+- If the requesting route leaves, its handler lookup starts at its nearest surviving ancestor. A surviving branch root can handle the result. Calling from `rootRouter.root` removes routes without sending results.
 
 ## Return a value
 
-Pass a payload with an unwind and receive it with a typed handler.
+Install the handler on a surviving ancestor. From the editor, call `await unwindRoute(payload: SaveResult.saved)`. Dismissing an enclosing route targets that route’s handler. Descendants removed along with it receive no separate notification.
 
 ```swift
 .hooks {
@@ -113,8 +103,6 @@ Pass a payload with an unwind and receive it with a typed handler.
     showToast(for: result)
   }
 }
-
-await unwindRoute(payload: SaveResult.saved)
 ```
 
 SwiftUI’s `dismiss()`, native Back and a swipe to dismiss can all trigger a payload-free handler. See [what happens when a route leaves](#what-happens-when-a-route-leaves) for the other ways a route can leave.

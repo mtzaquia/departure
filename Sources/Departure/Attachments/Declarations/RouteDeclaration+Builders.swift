@@ -22,6 +22,7 @@
 
 import Foundation
 
+/// Combines local declarations and reusable maps in the same scope.
 @resultBuilder
 public enum RouteDeclarationBuilder {
     public static func buildBlock(_ components: [RouteScopeDeclaration]...) -> [RouteScopeDeclaration] { components.flatMap { $0 } }

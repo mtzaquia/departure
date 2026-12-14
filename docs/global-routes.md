@@ -21,19 +21,26 @@ let routes = RootRouteMap {
 }
 ```
 
-`GlobalMap` accepts `Sheet`, `Cover`, and reusable `ModalRouteMap` values. Their children use ordinary declarations and feature maps. Global groups are accepted only in `RootRouteMap`; consumers need no extra presentation attachments. A destination creating a navigation stack still follows the usual `.routing()` placement rule. Sheets can use [compact adaptation](routing.md) independently of global availability.
+`GlobalMap` accepts `Sheet`, `Cover`, and reusable `ModalRouteMap` values. Their children use ordinary declarations and feature maps. Global groups are accepted only in `RootRouteMap`; consumers need no extra presentation attachments. A destination creating a navigation stack still follows the usual `.routing()` placement rule. Sheets can use [compact adaptation](routing.md#choose-a-style-and-children) independently of global availability.
 
-Global requests use the same `await router.present(...)` API as local navigation. They preserve the invoking flow instead of crawling back to the catalog root. A single 2FA declaration can serve Checkout and Settings at different times; each presentation has its own route instance and state.
+Call `await router.present(SecondFactorRoute())`. Departure uses the current foreground as the starting point for presentation. It can keep Checkout and its pushed screens in place even when a different live scope requested the challenge. Children such as Passcode Help belong to the global’s own flow.
 
-A global stays in the foreground when an exclusive branch changes, whether the change comes from the selection binding or a presentation targeting or discovering another branch. Dismissing the global reveals the new selection. If the global is stacked above a modal declared by the outgoing branch, that modal stays as its native presenter until the global leaves.
+## What stays on screen
 
-When SwiftUI pops a push or dismisses a sheet or cover beneath a global, Departure moves the existing global and its descendants to the surviving path. Its captured unwind stays valid and finds handlers from that path. Dismissing the global reveals the destination that now sits beneath it.
+| Event | Result |
+| --- | --- |
+| Switch exclusive branches under a global | The global stays in front. Dismissing it reveals the new selection. An outgoing branch’s modal can remain underneath while it hosts the global. |
+| SwiftUI pops a push or dismisses a modal underneath | The same global visit and its children move to a surviving host. Captured unwind actions remain valid and find handlers along the new path. |
+| Explicitly unwind an ancestor or reset to root | The global can leave along with the flow. |
+| Present an equal global in the foreground ancestry | Reuse that visit and remove its descendants. |
+| Present a new value for the current global | Replace that visit in its existing slot. |
+| Present a different global | Present above the foreground. |
 
 Global and local requests share the same presentation queue within a routing owner. A suspended local resolver can delay a global request. [Resolve guarded routes](routing.md#resolve-guarded-routes-and-stop-at-equality) describes how to keep time-sensitive presentations responsive.
 
-An equal global already in foreground ancestry is reused and its descendants are removed. A new value for the current global replaces that occurrence in its existing slot. A different global presents above the foreground. Global availability does not make the destination a singleton or protect it from ordinary ancestor navigation.
-
 Global route types cannot also be declared locally in the composed tree. Such collisions, duplicate global declarations, and conflicting destination builders report diagnostics and disable the ambiguous type. Registering a destination builder alone does not make a route global.
+
+Older code may use `HighPriority` or `CriticalPriority`. Both are deprecated aliases of `GlobalMap`. They give no ordering or protection.
 
 ## Own navigation and dismissal rules
 
