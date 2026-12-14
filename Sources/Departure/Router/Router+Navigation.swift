@@ -67,11 +67,10 @@ extension RouterEngine {
         defer { finishNavigationOperation(operation) }
         commitNavigationOperation(operation)
         guard operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) else { return true }
-        replacePendingPresentation(presentation)
-        releasePresentationAdmission(request)
+        deferInsertion(presentation, for: request)
         await waitForNavigationOperation(operation, inserting: presentation)
         // A host callback may already have inserted or discarded this destination.
-        return takePendingPresentation(presentation)
+        return request.takePendingPresentation() != nil
     }
 
     private func commitPresentation(
@@ -92,7 +91,7 @@ extension RouterEngine {
             await dismissInactiveBranchModal(after: plan.removedScopes)
             return !Task.isCancelled ? destination : nil
         } onCancel: {
-            Task { @MainActor [weak self] in self?.cancelPendingPresentation(presentation) }
+            Task { @MainActor in request.cancelPendingPresentation() }
         }
     }
 
@@ -109,8 +108,7 @@ extension RouterEngine {
 
         // Let SwiftUI observe the new selection even if the tab stayed mounted.
         log.departureDebug(.routePendingWaitingForActivatedBranchHost(route: presentation.route, branch: branch))
-        replacePendingPresentation(presentation)
-        releasePresentationAdmission(request)
+        deferInsertion(presentation, for: request)
         schedulePendingRouteResume(presentation)
         let warning = Task { [weak self, weak presentation] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -257,14 +255,14 @@ extension RouterEngine {
     }
 
     func resumePendingPresentation(_ presentation: PendingPresentation) {
-        guard pendingPresentation === presentation else { return }
+        guard let request = acceptedPresentationRequest, request.pendingPresentation === presentation else { return }
         switch branchReadiness(for: presentation) {
         case .wait: return
-        case .discard: cancelPendingPresentation(presentation)
+        case .discard: request.cancelPendingPresentation()
         case .ready:
             // Validate before cutting back to the presenter. A stale callback
             // must leave the branch's existing history untouched.
-            takePendingPresentation(presentation)
+            request.takePendingPresentation()
             log.departureDebug(.pendingRouteResuming(route: presentation.route))
             applyUnwindPlan(tree.presentationUnwindPlan(after: presentation.match))
             presentation.finish(at: append(presentation))
@@ -274,7 +272,7 @@ extension RouterEngine {
     func discardInvalidBranchPresentation() {
         guard let presentation = pendingPresentation, presentation.isWaitingForHost,
               branchReadiness(for: presentation) == .discard else { return }
-        cancelPendingPresentation(presentation)
+        acceptedPresentationRequest?.cancelPendingPresentation()
     }
 
     func branchHostWaitWarning(for presentation: PendingPresentation) -> DepartureWarningEvent? {
@@ -462,23 +460,6 @@ extension RouterEngine {
 
     func outgoingPresentation(for key: PresentationKey) -> NavigationOperation.Outgoing? {
         navigationOperations.reversed().lazy.compactMap { $0.outgoing[key] }.first
-    }
-
-    @discardableResult
-    private func takePendingPresentation(_ presentation: PendingPresentation) -> Bool {
-        guard pendingPresentation === presentation else { return false }
-        pendingPresentation = nil
-        return true
-    }
-
-    private func cancelPendingPresentation(_ presentation: PendingPresentation) {
-        if takePendingPresentation(presentation) { presentation.finish(at: nil) }
-    }
-
-    func replacePendingPresentation(_ presentation: PendingPresentation?) {
-        guard pendingPresentation !== presentation else { return }
-        pendingPresentation?.finish(at: nil)
-        pendingPresentation = presentation
     }
 
     func nativeDismissalPlan(for source: RouteScope, retaining landing: RouteScope) -> RouteTree.UnwindPlan {

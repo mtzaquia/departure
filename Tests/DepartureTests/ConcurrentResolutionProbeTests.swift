@@ -354,6 +354,49 @@ struct ConcurrentResolutionProbeTests {
         }
     }
 
+    @Test func reroutedInsertionFinishesWhileAnotherCallerResolves() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("first") {}
+                Branch("second") { testPush(testDestination(SettingsRoute.self)) }
+            }
+        })
+        engine.routeScopeDidInstallInView(engine.root)
+        let branch = try #require(engine.root.branchScopes["second"])
+        let origin = RouteRequestOrigin(scope: engine.root)
+        let redirect = ProbeResolutionGate()
+        let first = Task {
+            await engine.requestRouteWhenReady(
+                SlowProbeRoute(gate: redirect, outcome: .reroute(SettingsRoute())), origin: origin)
+        }
+        defer { first.cancel() }
+        await redirect.waitForStart()
+        redirect.release()
+        try await waitUntil { engine.pendingPresentation?.isWaitingForHost == true }
+        let owner = try #require(engine.acceptedPresentationRequest)
+        #expect(owner.route is SlowProbeRoute)
+        #expect(owner.pendingPresentation?.route is SettingsRoute)
+
+        let gate = ProbeResolutionGate()
+        let next = Task { await engine.requestRouteWhenReady(SlowProbeRoute(gate: gate, outcome: .drop), origin: origin) }
+        defer { gate.release() }
+        await gate.waitForStart()
+        let resolver = try #require(engine.presentationAdmission)
+        #expect(resolver !== owner)
+        #expect(resolver.pendingPresentation == nil)
+
+        engine.routeScopeDidInstallInView(branch)
+        try await waitUntil { engine.acceptedPresentationRequest == nil }
+        let inserted = try #require(await first.value)
+        #expect(inserted === branch.path.last)
+        #expect(inserted.route is SettingsRoute)
+        #expect(owner.pendingPresentation == nil)
+        #expect(engine.presentationAdmission === resolver)
+        gate.release()
+        #expect(await next.value == nil)
+        #expect(!engine.isPresentationRequestInProgress)
+    }
+
     @Test(arguments: [Contender.dropped, .accepted, .cancelled, .none])
     func deferredHostInsertionKeepsItsExactResultUnlessSupersededOrCancelled(contender: Contender) async throws {
         let engine = RouterEngine(routes: RootRouteMap {

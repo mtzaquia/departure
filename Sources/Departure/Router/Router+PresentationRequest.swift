@@ -28,6 +28,7 @@ extension RouterEngine {
     final class PresentationRequest {
         let route: any Route
         let origin: RouteRequestOrigin
+        fileprivate(set) var pendingPresentation: PendingPresentation?
         private(set) var continuation: CheckedContinuation<Bool, Never>?
         var isWaitingToCommit = false
         private var decision: CheckedContinuation<Void, Never>?
@@ -35,6 +36,15 @@ extension RouterEngine {
         init(_ route: any Route, origin: RouteRequestOrigin) {
             self.route = route
             self.origin = origin
+        }
+
+        /// Teardown and a host callback can both reach this insertion. Only
+        /// the first one to take it can change the path.
+        @discardableResult
+        func takePendingPresentation() -> PendingPresentation? { pendingPresentation.take() }
+
+        func cancelPendingPresentation() {
+            takePendingPresentation()?.finish(at: nil)
         }
 
         /// A queued request still needs its caller. After acceptance, the
@@ -52,9 +62,7 @@ extension RouterEngine {
         }
 
         func resume(_ ready: Bool) {
-            let waiter = continuation
-            continuation = nil
-            waiter?.resume(returning: ready)
+            continuation.take()?.resume(returning: ready)
         }
 
         func waitForDecision() async {
@@ -63,11 +71,53 @@ extension RouterEngine {
 
         func finishDecision() {
             isWaitingToCommit = false
-            let waiter = decision
-            decision = nil
-            waiter?.resume()
+            decision.take()?.resume()
         }
     }
+
+    /// The caller already awaits teardown. A host arriving early can leave
+    /// the result here. Only a branch still mounting needs to suspend the caller.
+    final class PendingPresentation {
+        let route: any Route
+        let match: ResolvedRouteTarget
+
+        private enum State {
+            case preparing
+            case waitingForHost(CheckedContinuation<RouteScope?, Never>)
+            case finished(RouteScope?)
+        }
+        private var state: State = .preparing
+
+        init(route: any Route, match: ResolvedRouteTarget) {
+            self.route = route
+            self.match = match
+        }
+
+        var isWaitingForHost: Bool {
+            if case .waitingForHost = state { return true }
+            return false
+        }
+
+        func finish(at destination: RouteScope?) {
+            switch state {
+            case .preparing: state = .finished(destination)
+            case .waitingForHost(let caller):
+                state = .finished(destination)
+                caller.resume(returning: destination)
+            case .finished: break
+            }
+        }
+
+        func result() async -> RouteScope? {
+            switch state {
+            case .finished(let destination): return destination
+            case .preparing: return await withCheckedContinuation { state = .waitingForHost($0) }
+            case .waitingForHost: preconditionFailure("Only the presenting task can await this destination.")
+            }
+        }
+    }
+
+    var pendingPresentation: PendingPresentation? { acceptedPresentationRequest?.pendingPresentation }
 
     @discardableResult
     func requestRouteWhenReady(
@@ -100,12 +150,11 @@ extension RouterEngine {
 
     // One resolver runs at a time. Only the newest caller waiting to start survives.
     private func beginPresentationRequest(_ request: PresentationRequest) async -> Bool {
-        waitingRequest?.resume(false)
+        waitingRequest.take()?.resume(false)
         if presentationAdmission != nil {
             waitingRequest = request
             guard await request.wait(in: self), presentationAdmission === request else { return false }
         } else {
-            waitingRequest = nil
             presentationAdmission = request
         }
         if isNavigating && acceptedPresentationRequest == nil {
@@ -150,8 +199,7 @@ extension RouterEngine {
     func releasePresentationAdmission(_ request: PresentationRequest) {
         guard presentationAdmission === request else { return }
         // Reserve the resolver turn before waking its next owner.
-        presentationAdmission = waitingRequest
-        waitingRequest = nil
+        presentationAdmission = waitingRequest.take()
         presentationAdmission?.resume(true)
     }
 
@@ -163,9 +211,16 @@ extension RouterEngine {
     }
 
     func acceptPresentationRequest(_ request: PresentationRequest) {
+        acceptedPresentationRequest?.cancelPendingPresentation()
         acceptedPresentationRequest = request
-        replacePendingPresentation(nil)
         request.finishDecision()
+    }
+
+    /// Publish the insertion before letting another caller start resolving.
+    func deferInsertion(_ presentation: PendingPresentation, for request: PresentationRequest) {
+        precondition(acceptedPresentationRequest === request && request.pendingPresentation == nil)
+        request.pendingPresentation = presentation
+        releasePresentationAdmission(request)
     }
 
     func canResumePresentation(_ request: PresentationRequest) async -> Bool {

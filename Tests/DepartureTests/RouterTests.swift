@@ -906,7 +906,7 @@ struct RouterTests {
 
         let match = try #require(router.tree.resolvePresentation(of: TransactionRoute())?.declaration)
         let presentation = RouterEngine.PendingPresentation(route: TransactionRoute(), match: match)
-        router.replacePendingPresentation(presentation)
+        router.acceptTestPresentation(presentation)
         router.resumePendingPresentation(presentation)
 
         #expect(router.tree.rootPath.isEmpty)

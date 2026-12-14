@@ -4,6 +4,8 @@
 
 A waiting request needs a live caller. Once accepted, a push can remove the caller and continue from the matched presenter. See [Present a sibling by crawling back](../routing.md#present-a-sibling-by-crawling-back).
 
+The [router](../../Sources/Departure/Router/Router+PresentationRequest.swift) tracks three roles that can overlap. One caller owns the resolver through its asynchronous reroute chain. Only the latest caller waiting for that turn survives. The last accepted request owns any pending insertion until it completes, is cancelled, or another request is accepted. A slow resolver or a dropped route leaves that insertion alone.
+
 - A [`NavigationOperation`](../../Sources/Departure/Router/NavigationOperation.swift) owns the outgoing views until native teardown finishes. A push with nothing to remove skips this step.
 - A `PendingPresentation` identifies the destination and its presenter. An early host callback can insert the destination while the caller still awaits teardown. If a newly selected branch needs more time to mount, only that presentation waits for its host.
 

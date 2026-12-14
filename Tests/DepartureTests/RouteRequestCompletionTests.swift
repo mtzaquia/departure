@@ -54,7 +54,7 @@ struct RouteRequestCompletionTests {
         let detail = try #require(branch.path.last)
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
         let presentation = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
-        engine.replacePendingPresentation(presentation)
+        engine.acceptTestPresentation(presentation)
         if conflictingHosts {
             branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())
             branch.setRoutingHost(.explicit, for: RouteScopeAttachment.ID())

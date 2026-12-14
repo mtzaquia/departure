@@ -58,7 +58,7 @@ struct NavigationOperationTests {
             #expect(!returned)
         }
         engine.routeScopeDidInstallInView(branch)
-        if discard { engine.replacePendingPresentation(nil) }
+        if discard { try #require(engine.acceptedPresentationRequest).cancelPendingPresentation() }
         else { engine.resumePendingPresentation(pending) }
         if !teardownFirst {
             await Task.yield()
@@ -84,7 +84,7 @@ struct NavigationOperationTests {
         let branch = try #require(engine.root.branchScopes["host"])
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
         let presentation = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
-        engine.replacePendingPresentation(presentation)
+        engine.acceptTestPresentation(presentation)
         var started = false, completed = false
         let caller = Task {
             started = true
@@ -95,7 +95,7 @@ struct NavigationOperationTests {
         for _ in 0..<1000 where !started { await Task.yield() }
         #expect(!completed)
         if insert { engine.routeScopeDidInstallInView(branch) }
-        else { engine.replacePendingPresentation(nil) }
+        else { try #require(engine.acceptedPresentationRequest).cancelPendingPresentation() }
         let presentedScope = await caller.value
         #expect(completed)
         #expect(presentedScope === (insert ? branch.path.last : nil))
@@ -105,7 +105,7 @@ struct NavigationOperationTests {
         #expect(engine.pendingRoute == nil)
     }
 
-    @Test func lateRefreshCannotResumeANewerRequestForTheSameBranch() async throws {
+    @Test func staleCancellationAndRefreshCannotConsumeANewerRequestForTheSameBranch() async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             Branches { Branch("tab") { testPush(destination(SettingsRoute.self)) } }
         })
@@ -113,8 +113,11 @@ struct NavigationOperationTests {
         let match = try #require(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration)
         let first = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
         let next = RouterEngine.PendingPresentation(route: SettingsRoute(), match: match)
-        engine.replacePendingPresentation(first)
-        engine.replacePendingPresentation(next)
+        engine.acceptTestPresentation(first)
+        let previousOwner = try #require(engine.acceptedPresentationRequest)
+        engine.acceptTestPresentation(next)
+        #expect(previousOwner.pendingPresentation == nil)
+        previousOwner.cancelPendingPresentation()
         engine.resumePendingPresentation(first)
         #expect(branch.path.isEmpty)
         #expect(engine.pendingPresentation === next)

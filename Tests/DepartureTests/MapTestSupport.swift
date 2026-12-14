@@ -88,6 +88,12 @@ extension RouterEngine {
         presentationAdmission != nil || acceptedPresentationRequest != nil || waitingRequest != nil
     }
 
+    func acceptTestPresentation(_ presentation: PendingPresentation) {
+        let request = PresentationRequest(presentation.route, origin: RouteRequestOrigin(scope: root))
+        acceptPresentationRequest(request)
+        deferInsertion(presentation, for: request)
+    }
+
     func bindTestBranchSelection(_ selection: AnyRouteBranchSelection, in scope: RouteScope) {
         scope.setRoutingHost(.branch(selection), for: RouteScope.testSelectionOwner)
         synchronizeBranchSelection(ownedBy: RouteScope.testSelectionOwner, in: scope)

@@ -75,46 +75,4 @@ extension RouterEngine {
             rehostingGlobal = nil
         }
     }
-
-    /// The caller already awaits teardown. A host arriving early can leave
-    /// the result here. Only a branch still mounting needs to suspend the caller.
-    final class PendingPresentation {
-        let route: any Route
-        let match: ResolvedRouteTarget
-
-        private enum State {
-            case preparing
-            case waitingForHost(CheckedContinuation<RouteScope?, Never>)
-            case finished(RouteScope?)
-        }
-        private var state: State = .preparing
-
-        init(route: any Route, match: ResolvedRouteTarget) {
-            self.route = route
-            self.match = match
-        }
-
-        var isWaitingForHost: Bool {
-            if case .waitingForHost = state { return true }
-            return false
-        }
-
-        func finish(at destination: RouteScope?) {
-            switch state {
-            case .preparing: state = .finished(destination)
-            case .waitingForHost(let caller):
-                state = .finished(destination)
-                caller.resume(returning: destination)
-            case .finished: break
-            }
-        }
-
-        func result() async -> RouteScope? {
-            switch state {
-            case .finished(let destination): return destination
-            case .preparing: return await withCheckedContinuation { state = .waitingForHost($0) }
-            case .waitingForHost: preconditionFailure("Only the presenting task can await this destination.")
-            }
-        }
-    }
 }
