@@ -26,7 +26,7 @@ import SwiftUI
 // MARK: - Route Attachment Lookup
 
 extension RouteScope {
-    var routeAttachments: [AnyRouteDeclaration] {
+    var routeAttachments: [CompiledRoute] {
         definitions.routeAttachments
     }
 
@@ -34,7 +34,7 @@ extension RouteScope {
         presentedBy host: RouteScope,
         matching presentationKind: RoutePresentationKind,
         hostedBy presentationHostID: RouteScopeAttachment.ID?
-    ) -> AnyRouteDeclaration? {
+    ) -> CompiledRoute? {
         guard
             presentationOrigin === host,
             let declaration = presentationDeclaration,

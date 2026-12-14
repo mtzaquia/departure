@@ -94,22 +94,7 @@ func testDeclaration<R: Route>(
     _ destination: RouteDestination<R>, presentation: RoutePresentation,
     id: AnyHashable? = nil, children: [RouteScopeDeclaration] = []
 ) -> AnyRouteDeclaration {
-    AnyRouteDeclaration(R.self, presentation: presentation, id: id, children: children)
-        .compiled(destinations: RouteDestinationBindings([AnyRouteDestination(destination)], declarations: children))
-}
-
-@MainActor
-extension RouteMap {
-    var declaration: AnyRouteDeclaration {
-        RouteDefinitions(scopeDeclarations).routeAttachments[0]
-    }
-    var _routeDeclarations: [AnyRouteDeclaration] { [declaration] }
-}
-
-@MainActor
-extension ModalRouteMap {
-    var declaration: AnyRouteDeclaration {
-        RouteDefinitions(scopeDeclarations).routeAttachments[0]
-    }
-    var _routeDeclarations: [AnyRouteDeclaration] { [declaration] }
+    // A standalone fixture contributes its builder through the same catalog as a composed map.
+    AnyRouteDeclaration(R.self, presentation: presentation, id: id,
+        children: [.init(destinations: [AnyRouteDestination(destination)])] + children)
 }

@@ -306,12 +306,12 @@ struct RouterTests {
             Branch(AppTab.home) { testPush(testDestination(HomeDetailRoute.self)) }
             Branch(AppTab.wallet) { testSheet(testDestination(SettingsRoute.self)) }
         } })
-        let identity = engine.root.branchScopes.values.flatMap(\.routeAttachments).map(\.identity)
+        let identity = engine.root.branchScopes.values.flatMap(\.routeAttachments).map(ObjectIdentifier.init)
         let (selection, selected) = tabSelection(.home)
         engine.root.bindTestBranchSelection(AnyRouteBranchSelection(selection))
         engine.root.setActiveBranch(AppTab.wallet)
         #expect(selected() == .wallet)
-        #expect(engine.root.branchScopes.values.flatMap(\.routeAttachments).map(\.identity) == identity)
+        #expect(engine.root.branchScopes.values.flatMap(\.routeAttachments).map(ObjectIdentifier.init) == identity)
         #expect(engine.tree.resolvePresentation(of: SettingsRoute())?.declaration?.branchID == AnyHashable(AppTab.wallet))
     }
 
@@ -791,6 +791,7 @@ struct RouterTests {
                 ),
                 BranchDeclarationBuilder.buildExpression(
                     Branch(AppTab.wallet) {
+                        testPush(testDestination(LoginRoute.self))
                         testDeclaration(testDestination(TransactionRoute.self), presentation: .init(style: .push))
                     }
                 )
@@ -805,7 +806,7 @@ struct RouterTests {
         )
         router.root.attachTestBranch(walletScope, for: AppTab.wallet)
 
-        let walletRouteDeclaration = try #require(testDeclaration(testDestination(LoginRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
+        let walletRouteDeclaration = try #require(walletScope.definitions.routeBinding(for: LoginRoute.self)?.declaration)
         let modalDeclaration = try #require(
             router.root.definitions.routeAttachments.first {
                 $0.routeTypeID == ObjectIdentifier(MessageRoute.self)
@@ -880,6 +881,7 @@ struct RouterTests {
                 ),
                 BranchDeclarationBuilder.buildExpression(
                     Branch(AppTab.wallet) {
+                        testPush(testDestination(LoginRoute.self))
                         testDeclaration(testDestination(TransactionRoute.self), presentation: .init(style: .push))
                     }
                 )
@@ -895,12 +897,12 @@ struct RouterTests {
         router.root.attachTestBranch(walletScope, for: AppTab.wallet)
         walletRouteScope.attachPresentation(
             to: walletScope,
-            declaration: try #require(testDeclaration(testDestination(LoginRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
+            declaration: try #require(walletScope.definitions.routeBinding(for: LoginRoute.self)?.declaration)
         )
         walletScope.path.replaceTestPath([walletRouteScope])
         modalScope.attachPresentation(
             to: router.root,
-            declaration: try #require(testDeclaration(testDestination(MessageRoute.self), presentation: .init(style: .sheet))._routeDeclarations.first)
+            declaration: try #require(router.root.definitions.routeBinding(for: MessageRoute.self)?.declaration)
         )
         router.tree.rootPath.replaceTestPath([modalScope])
 
@@ -978,6 +980,7 @@ struct RouterTests {
             definitions: RouteDeclarationBuilder.buildBlock(
                 BranchDeclarationBuilder.buildExpression(
                     Branch(AppTab.wallet) {
+                        testPush(testDestination(LoginRoute.self))
                         testDeclaration(testDestination(SettingsRoute.self), presentation: .init(style: .sheet))
                     }
                 )
@@ -993,7 +996,7 @@ struct RouterTests {
         router.root.attachTestBranch(walletScope, for: AppTab.wallet)
         walletRouteScope.attachPresentation(
             to: walletScope,
-            declaration: try #require(testDeclaration(testDestination(LoginRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
+            declaration: try #require(walletScope.definitions.routeBinding(for: LoginRoute.self)?.declaration)
         )
         walletScope.path.replaceTestPath([walletRouteScope])
 
@@ -1016,8 +1019,11 @@ struct RouterTests {
         let homeScope = RouteScope(id: AnyHashable(AppTab.home), route: nil)
         let detailScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute())
         let modalScope = RouteScope(id: MessageRoute().id, route: MessageRoute())
-        let pushDeclaration = try #require(testDeclaration(testDestination(HomeDetailRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
-        let modalDeclaration = try #require(testDeclaration(testDestination(MessageRoute.self), presentation: .init(style: .sheet))._routeDeclarations.first)
+        let detail = testPush(testDestination(HomeDetailRoute.self))
+        homeScope.define(detail.scopeDeclarations)
+        landingScope.define(testSheet(testDestination(MessageRoute.self)).scopeDeclarations)
+        let pushDeclaration = try #require(homeScope.routeAttachments.first)
+        let modalDeclaration = try #require(landingScope.routeAttachments.first)
 
         landingScope.setActiveBranch(AnyHashable(AppTab.home))
         landingScope.attachTestBranch(homeScope, for: AppTab.home)
@@ -1070,8 +1076,11 @@ struct RouterTests {
         let homeScope = RouteScope(id: AnyHashable(AppTab.home), route: nil)
         let existingDetailScope = RouteScope(id: HomeDetailRoute().id, route: HomeDetailRoute())
         let modalScope = RouteScope(id: MessageRoute().id, route: MessageRoute())
-        let pushDeclaration = try #require(testDeclaration(testDestination(HomeDetailRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
-        let modalDeclaration = try #require(testDeclaration(testDestination(MessageRoute.self), presentation: .init(style: .sheet))._routeDeclarations.first)
+        let detail = testPush(testDestination(HomeDetailRoute.self))
+        homeScope.define(detail.scopeDeclarations)
+        landingScope.define(testSheet(testDestination(MessageRoute.self)).scopeDeclarations)
+        let pushDeclaration = try #require(homeScope.routeAttachments.first)
+        let modalDeclaration = try #require(landingScope.routeAttachments.first)
 
         landingScope.setActiveBranch(AnyHashable(AppTab.home))
         landingScope.attachTestBranch(homeScope, for: AppTab.home)
@@ -1080,13 +1089,7 @@ struct RouterTests {
             declaration: pushDeclaration
         )
         modalScope.attachPresentation(to: landingScope, declaration: modalDeclaration)
-        modalScope.defineTestMap(
-            id: MessageRoute().id,
-            selection: nil,
-            definitions: [
-                RouteScopeDeclaration(routes: [pushDeclaration]),
-            ]
-        )
+        modalScope.define(detail.scopeDeclarations)
         homeScope.path.replaceTestPath([existingDetailScope])
         router.tree.rootPath.replaceTestPath([landingScope, modalScope])
 
@@ -1940,15 +1943,8 @@ struct RouterTests {
         let modalScope = RouteScope(id: LoginRoute().id, route: LoginRoute())
         let branchScope = RouteScope(id: AnyHashable(AppTab.wallet), route: nil)
         let detailScope = RouteScope(id: SettingsRoute().id, route: SettingsRoute())
-        let modalDeclaration = try #require(testDeclaration(testDestination(LoginRoute.self), presentation: .init(style: .sheet))._routeDeclarations.first)
-
-        router.root.defineTestMap(
-            id: nil,
-            selection: nil,
-            definitions: [
-                RouteScopeDeclaration(routes: [modalDeclaration]),
-            ]
-        )
+        router.root.define(testSheet(testDestination(LoginRoute.self)).scopeDeclarations)
+        let modalDeclaration = try #require(router.root.routeAttachments.first)
         modalScope.attachPresentation(to: router.root, declaration: modalDeclaration)
         modalScope.attachTestBranch(branchScope, for: AppTab.wallet)
         branchScope.path.replaceTestPath([detailScope])
@@ -1965,16 +1961,10 @@ struct RouterTests {
         let retainedScope = RouteScope(id: RootRoute().id, route: RootRoute())
         let coverScope = RouteScope(id: LoginRoute().id, route: LoginRoute())
         let pushedScope = RouteScope(id: SettingsRoute().id, route: SettingsRoute())
-        let coverDeclaration = try #require(testDeclaration(testDestination(LoginRoute.self), presentation: .init(style: .cover(.slide)))._routeDeclarations.first)
-        let pushDeclaration = try #require(testDeclaration(testDestination(SettingsRoute.self), presentation: .init(style: .push))._routeDeclarations.first)
-
-        coverScope.defineTestMap(
-            id: LoginRoute().id,
-            selection: nil,
-            definitions: [
-                RouteScopeDeclaration(routes: [pushDeclaration]),
-            ]
-        )
+        retainedScope.define(testCover(testDestination(LoginRoute.self)).scopeDeclarations)
+        coverScope.define(testPush(testDestination(SettingsRoute.self)).scopeDeclarations)
+        let coverDeclaration = try #require(retainedScope.routeAttachments.first)
+        let pushDeclaration = try #require(coverScope.routeAttachments.first)
         coverScope.attachPresentation(to: retainedScope, declaration: coverDeclaration)
         pushedScope.attachPresentation(to: coverScope, declaration: pushDeclaration)
         router.tree.rootPath.replaceTestPath([retainedScope, coverScope, pushedScope])

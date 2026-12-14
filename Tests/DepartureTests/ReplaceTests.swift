@@ -81,8 +81,8 @@ struct ReplaceTests {
     @Test func equalPushedRouteDoesNotSubstituteForTheSelectedSlot() async throws {
         let fixture = ReplaceFixture()
         let pushed = RouteScope(id: "pushed-equal", route: SelectedRoute(number: 1))
-        pushed.attachPresentation(to: fixture.wallet,
-            declaration: testDeclaration(testDestination(SelectedRoute.self), presentation: .init(style: .push))._routeDeclarations[0])
+        let push = RouteDefinitions(testPush(testDestination(SelectedRoute.self)).scopeDeclarations)
+        pushed.attachPresentation(to: fixture.wallet, declaration: try #require(push.routeAttachments.first))
         fixture.engine.mutateRouteGraph { fixture.wallet.path.append(pushed) }
         await fixture.router.branch("wallet").present(SelectedRoute(number: 1))
         let selected = try #require(fixture.wallet.path.first)

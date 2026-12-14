@@ -54,7 +54,7 @@ public struct RouteView: View {
 
     private var presentation: RoutePresentationState {
         guard let declaration = scope.presentationDeclaration else { return inheritedPresentation }
-        return inheritedPresentation.presenting(declaration, effectiveStyle: effectivePresentationStyle)
+        return inheritedPresentation.presenting(declaration.source, effectiveStyle: effectivePresentationStyle)
     }
 }
 

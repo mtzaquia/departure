@@ -142,9 +142,9 @@ import Testing
             Issue.record("A root and an inlined map cannot both name one scope")
             return
         }
-        let destination = RouteDefinitions([.init(routes: testPush(detail, id: "route") {
+        let destination = RouteDefinitions(testPush(detail, id: "route") {
             RouteMap(id: "map") {}
-        }._routeDeclarations)]).routeBinding(for: HomeDetailRoute.self)?.declaration?.childScope
+        }.scopeDeclarations).routeBinding(for: HomeDetailRoute.self)?.declaration?.childScope
         guard case .conflict? = destination?.scopeID else {
             Issue.record("A destination and its map cannot both name one scope")
             return
@@ -306,8 +306,11 @@ import Testing
         })
         let first = try #require(engine.root.branchScopes["first"]?.routeAttachments.first)
         let second = try #require(engine.root.branchScopes["second"]?.routeAttachments.first)
-        #expect(first.identity != second.identity)
-        #expect(first.childScope?.routeAttachments.first?.identity != second.childScope?.routeAttachments.first?.identity)
+        #expect(first.source == second.source)
+        #expect(first !== second)
+        let firstChild = try #require(first.childScope.routeAttachments.first)
+        let secondChild = try #require(second.childScope.routeAttachments.first)
+        #expect(firstChild !== secondChild)
     }
 
 }

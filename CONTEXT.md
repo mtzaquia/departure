@@ -12,7 +12,16 @@ A map describes where the app can go. A navigation tree records where it has gon
 | Router | A handle for issuing commands from a scope. |
 | Branch | A named path with its own history, such as a tab or a split column. |
 
-A route type can appear in several places. Each declaration chooses a presentation style there. A shared destination builder turns the route value into a view. Composing a map adds declarations to the receiving scope. An explicit map ID gives that scope a diagnostic label.
+## From a map to a visit
+
+A declaration says **where and how** a route can appear. A destination builder says **what to show**. For example, Home can push a profile and Wallet can show it in a sheet. The two declarations share one profile builder.
+
+Departure assembles the map in two steps before presenting anything.
+
+1. **Collect the destination catalog.** A builder from any nested map or inactive branch can supply the whole app. Reusing the same builder is fine. Distinct builders for one route type disable that type across the map.
+2. **Compile each scope.** Declaring a type twice in one scope disables it there. Declaring it both globally and locally disables it everywhere. Children of a global are local to its flow.
+
+Composing a map adds its declarations to the receiving scope. An explicit map ID labels that scope. Including the same map in two tabs creates two distinct placements. Two visits to one placement share its compiled definitions. Each visit gets its own scope and branch history.
 
 ## Follow one path
 
@@ -46,15 +55,30 @@ A **live** scope is still connected to the app root. An **active** scope is an e
 When you call `present`, Departure makes three decisions.
 
 1. **Resolve the value.** Await `resolveRoute()` and follow any redirects.
-2. **Find the declaration.** Start from the live caller. A container can use its selected flow. Other branches expose their root declarations. If several branches tie, choose one with `branch(...)`.
+2. **Find the declaration.** A global presents above the foreground. For a local route, start at the live caller and walk back through its ancestors. A container can use its selected flow. Other branches expose their root declarations. If several branches tie, choose one with `branch(...)`.
 3. **Keep, reuse or insert.** An equal value at the matched declaration can keep the current visit or reveal a previous one. Otherwise, create a visit. A profile shown in a sheet and the same profile pushed by a different declaration are separate visits.
 
 **Automatic crawlback is intentional.** On `A → B → C`, if B declares pushes for C and D, call `await router.present(D())` directly from C. Departure finds B, keeps that visit, removes C and pushes D. The result is `A → B → D`. Do not add a preceding `unwind` to this flow. It would invalidate C’s router. See the [map and example](docs/routing.md#present-a-sibling-by-crawling-back).
 
-An accepted request can wait for an outgoing view to leave or a branch host to arrive. Completion does not guarantee that the new view has appeared.
+## When presentations overlap
+
+One caller resolves a route and its redirects at a time. Only the newest waiting caller keeps its place. Once Departure accepts a request, the matched presenter can finish it even if crawlback removes the original caller. A newer request that is still resolving or gets dropped leaves the accepted insertion alone.
+
+SwiftUI can still be dismissing a view after its visit has left the tree. A branch host can arrive before or after that dismissal. The presenting task waits for both the required teardown and the insertion decision. The new view can appear after `present` returns.
+
+## What survives dismissal
 
 An explicit unwind or native dismissal starts a matching handler on a surviving ancestor before removing the destination. Removing a destination to present another route skips that notification. A reset keeps the app root and can retain inactive history in surviving branches.
 
 A `GlobalMap` makes sheets and covers available above the foreground flow. A global survives a tab switch or native dismissal underneath it. Its view may need a new host, but its scope and descendants keep their identities. An explicit ancestor unwind or reset can still remove it.
 
 See [Routing](docs/routing.md), [Branches](docs/branches.md), [Unwinding](docs/unwinding.md) and [Global routes](docs/global-routes.md) for examples and edge cases.
+
+## Where to follow the implementation
+
+| Question | Start here |
+| --- | --- |
+| Which declarations share a builder? | [RouteDestinationBindings](Sources/Departure/Router/RouteDestinationBindings.swift) collects the catalog. [RouteDefinitions](Sources/Departure/Router/RouteDefinitions.swift) compiles each placement. |
+| Which visit owns this destination? | [RouteScope](Sources/Departure/Router/RouteScope.swift) links visits. [RoutePath](Sources/Departure/Router/RoutePath.swift) follows those links from a root or branch. |
+| Why did presenting a sibling remove the current screen? | [Presentation lookup](Sources/Departure/Router/RouteTree+PresentationResolution.swift) finds the presenter. [RouteTree](Sources/Departure/Router/RouteTree.swift) plans what to keep. |
+| Who finishes a suspended presentation? | [PresentationRequest](Sources/Departure/Router/Router+PresentationRequest.swift) owns the pending insertion. [NavigationOperation](Sources/Departure/Router/NavigationOperation.swift) keeps outgoing views alive through teardown. |

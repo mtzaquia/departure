@@ -109,9 +109,7 @@ struct RouteDestinationRenderingTests {
             else { AncestorUnwindReader(recorder: recorder) }
         }
         let routes = RootRouteMap {
-            testDeclaration(parent, presentation: .init(style: style), children: [
-                RouteScopeDeclaration(routes: testPush(child)._routeDeclarations)
-            ])
+            testDeclaration(parent, presentation: .init(style: style), children: testPush(child).scopeDeclarations)
         } destinations: { parent; child }
         let window = mount(WithRouter(routes: routes, router: router) { Text("Root").routing() })
         defer { close(window) }

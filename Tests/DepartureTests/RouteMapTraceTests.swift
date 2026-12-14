@@ -92,6 +92,24 @@ import Testing
             #expect(!tree.contains("private-"))
         }
 
+        @Test func sharedBuildersAndGlobalConflictsKeepTheirTraceLabels() {
+            let engine = RouterEngine(routes: RootRouteMap {
+                Push(HomeDetailRoute.self) { Sheet(SettingsRoute.self) }
+                GlobalMap { Sheet(SettingsRoute.self) { Push(HomeDetailRoute.self) } }
+            } destinations: {
+                testDestination(HomeDetailRoute.self)
+                testDestination(SettingsRoute.self)
+            })
+            #expect(engine.root.definitions.departureMapTrace == """
+                root
+                ├─ push HomeDetailRoute → destination #1
+                │  └─ sheet SettingsRoute → [destination conflict]
+                └─ global
+                   └─ sheet SettingsRoute → [destination conflict]
+                      └─ push HomeDetailRoute → destination #1
+                """)
+        }
+
         @Test func adoptionTraceRespectsLevelsAndRunsOnceForEachOwner() {
             let previous = Departure.debug
             defer { Departure.debug = previous }

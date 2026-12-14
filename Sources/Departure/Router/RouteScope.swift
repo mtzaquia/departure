@@ -55,7 +55,7 @@ final class RouteScope: Identifiable {
         presentation?.origin
     }
 
-    var presentationDeclaration: AnyRouteDeclaration? {
+    var presentationDeclaration: CompiledRoute? {
         presentation?.declaration
     }
 
@@ -92,13 +92,13 @@ extension RouteScope {
 
     var routePresentation: RoutePresentation? {
         presentation.map { RoutePresentation(style: $0.declaration.presentationKind,
-            compactAdaptation: $0.declaration.presentation.declaredCompactAdaptation,
+            compactAdaptation: $0.declaration.source.presentation.declaredCompactAdaptation,
             isGlobal: $0.declaration.isGlobal) }
     }
 
     func attachPresentation(
         to origin: RouteScope,
-        declaration: AnyRouteDeclaration
+        declaration: CompiledRoute
     ) {
         precondition(presentation == nil && predecessor == nil,
                      "A destination's presentation is fixed before it enters navigation state.")

@@ -58,7 +58,7 @@ extension RouteTree {
             if let selected = container.selectedBranchScope, let binding = selected.definitions.routeBinding(for: type) {
                 return binding.map { plan($0, at: selected, container: container, strategy: strategy) }
             }
-            var candidate: (owner: RouteScope, binding: DeclarationBinding<AnyRouteDeclaration>)?
+            var candidate: (owner: RouteScope, binding: DeclarationBinding<CompiledRoute>)?
             for branch in container.branchScopes.values {
                 guard let binding = branch.definitions.routeBinding(for: type) else { continue }
                 guard candidate == nil else { return .conflict }
@@ -70,10 +70,10 @@ extension RouteTree {
         }
         return nil
 
-        func plan(_ declaration: AnyRouteDeclaration, at scope: RouteScope,
+        func plan(_ declaration: CompiledRoute, at scope: RouteScope,
                   container: RouteScope? = nil, strategy: Target.LookupStrategy) -> Target {
             func matches(_ visit: RouteScope) -> Bool {
-                visit.presentationDeclaration == declaration && visit.route?._isEqual(to: route) == true
+                visit.presentationDeclaration === declaration && visit.route?._isEqual(to: route) == true
             }
 
             let presenter: RouteScope
@@ -107,12 +107,12 @@ extension RouteTree {
         guard match.presentingScope.belongs(to: self),
               !match.presentingScope.hasConflictingPresentationHosts else { return false }
         let definitions = match.declaration.isGlobal ? root.definitions.globals : match.presentingScope.definitions
-        return definitions?.routeBinding(for: match.declaration.routeType)?.declaration == match.declaration
+        return definitions?.routeBinding(for: match.declaration.routeType)?.declaration === match.declaration
     }
 
-    private func foregroundPresenter(for declaration: AnyRouteDeclaration, from foreground: RouteScope) -> RouteScope {
+    private func foregroundPresenter(for declaration: CompiledRoute, from foreground: RouteScope) -> RouteScope {
         // A new value of the current global replaces it even while it mounts.
-        if foreground.presentationDeclaration == declaration, let origin = foreground.presentationOrigin { return origin }
+        if foreground.presentationDeclaration === declaration, let origin = foreground.presentationOrigin { return origin }
         let mounted = foreground.ancestry.first { scope in
             sequence(first: scope) { $0.presentation?.nativeHost }.contains {
                 $0.lifecycle.isAvailable && $0.presentationHostID != nil
@@ -122,7 +122,7 @@ extension RouteTree {
             log.departureDebug(.globalRouteWithoutPresentationHost(routeType: declaration.routeType))
             return foreground
         }
-        if mounted.presentationDeclaration == declaration, let origin = mounted.presentationOrigin { return origin }
+        if mounted.presentationDeclaration === declaration, let origin = mounted.presentationOrigin { return origin }
         return mounted
     }
 }

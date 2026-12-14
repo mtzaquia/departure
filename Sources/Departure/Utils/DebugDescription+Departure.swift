@@ -65,11 +65,11 @@ extension RoutePath {
     }
 }
 
-extension AnyRouteDeclaration {
+extension CompiledRoute {
     var departureDebugDescription: String {
         let presentationDescription: String
 
-        switch presentation.declaredStyle {
+        switch presentationKind {
         case .push:
             presentationDescription = "push"
         case .replace:

@@ -412,6 +412,37 @@ struct GlobalMapTests {
         #expect(owner.engine.root.path.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func childOfAGlobalConflictsWithAnotherGlobalInEitherOrder(globalFirst: Bool) async throws {
+        let help = ModalRouteMap { Sheet(Help.self) }
+        let engine = RouterEngine(routes: RootRouteMap {
+            if globalFirst { GlobalMap { help } }
+            GlobalMap {
+                Cover(Lock.self) { help; Push(Child.self) }
+            } destinations: {
+                testDestination(Help.self)
+                testDestination(Child.self)
+            }
+            if !globalFirst { GlobalMap { help } }
+        } destinations: { testDestination(Lock.self) })
+        let globals = try #require(engine.root.definitions.globals)
+        let lock = try #require(globals.routeBinding(for: Lock.self)?.declaration)
+        for definitions in [globals, lock.childScope] {
+            guard case .conflict? = definitions.routeBinding(for: Help.self) else {
+                Issue.record("Both placements of Help must be disabled")
+                return
+            }
+        }
+        await engine.present(Lock())
+        let scope = try #require(engine.tree.rootPath.last)
+        #expect(scope.definitions === lock.childScope)
+        await engine.present(Help())
+        #expect(engine.currentRouteScope === scope)
+        await engine.present(Child())
+        #expect(engine.currentRouteScope.route is Child)
+        #expect(engine.currentRouteScope.routePresentation?.isGlobalRoute == false)
+    }
+
     @Test func composedModalMapKeepsDestinationsAndGlobalMetadata() async {
         let owner = RootRouter()
         let feature = ModalRouteMap { Sheet(SecondFactor.self) } destinations: {

@@ -244,7 +244,7 @@ extension RouterEngine {
         let match = presentation.match
         let appendedPath = match.presentationPath
         let scope = RouteScope(id: AnyHashable(route.id),
-            route: route, definitions: match.declaration.childScope ?? .empty)
+            route: route, definitions: match.declaration.childScope)
         mutateRouteGraph {
             let declaration = match.declaration
             scope.attachPresentation(to: match.presentingScope, declaration: declaration)

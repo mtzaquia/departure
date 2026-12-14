@@ -220,7 +220,7 @@ func tabSelection(_ value: AppTab) -> (Binding<AppTab>, @MainActor () -> AppTab)
     return (binding, { storage.value })
 }
 
-extension AnyRouteDeclaration {
+extension CompiledRoute {
     @MainActor
     var routeTypeID: ObjectIdentifier {
         ObjectIdentifier(routeType)

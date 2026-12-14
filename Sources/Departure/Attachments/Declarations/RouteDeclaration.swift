@@ -24,16 +24,14 @@ import Foundation
 
 /// One route occurrence in a map, with presentation metadata and child definitions.
 ///
-/// A declaration can describe a route type without supplying a destination builder.
+/// The root map supplies destination builders when it assembles the declarations.
 public struct AnyRouteDeclaration: Sendable, Hashable, RouteDeclaration {
     let identity: UUID
     let routeType: any Route.Type
     let presentation: RoutePresentation
     let scopeID: AnyHashable?
     let children: [RouteScopeDeclaration]
-    let childScope: RouteDefinitions?
-    let destination: AnyRouteDestination?
-    let isGlobal: Bool
+    private(set) var isGlobal = false
 
     init(_ route: any Route.Type, presentation: RoutePresentation, id: AnyHashable? = nil, children: [RouteScopeDeclaration] = []) {
         identity = UUID()
@@ -41,29 +39,12 @@ public struct AnyRouteDeclaration: Sendable, Hashable, RouteDeclaration {
         self.presentation = presentation
         scopeID = id
         self.children = children
-        childScope = nil
-        destination = nil
-        isGlobal = false
-    }
-
-    private init(copy: Self, destination: AnyRouteDestination?, presentation: RoutePresentation? = nil, identity: UUID? = nil, childScope: RouteDefinitions? = nil, isGlobal: Bool? = nil) {
-        self.identity = identity ?? copy.identity
-        routeType = copy.routeType
-        self.presentation = presentation ?? copy.presentation
-        scopeID = copy.scopeID
-        children = copy.children
-        self.childScope = childScope ?? copy.childScope
-        self.destination = destination
-        self.isGlobal = isGlobal ?? copy.isGlobal
-    }
-
-    func compiled(destinations: RouteDestinationBindings) -> Self {
-        Self(copy: self, destination: destinations.binding(for: routeType)?.declaration,
-             identity: UUID(), childScope: RouteDefinitions(children, id: scopeID, destinations: destinations))
     }
 
     func globallyAvailable() -> Self {
-        Self(copy: self, destination: destination, isGlobal: true)
+        var occurrence = self
+        occurrence.isGlobal = true
+        return occurrence
     }
 
     public var _routeDeclarations: [AnyRouteDeclaration] { [self] }

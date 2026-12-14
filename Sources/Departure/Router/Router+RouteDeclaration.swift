@@ -120,7 +120,7 @@ extension RouterEngine {
 
         let presentingScope: RouteScope
         let declaringScope: RouteScope
-        let declaration: AnyRouteDeclaration
+        let declaration: CompiledRoute
         let lookupStrategy: LookupStrategy
         let action: Action
 

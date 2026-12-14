@@ -62,7 +62,11 @@ extension RouteScope {
             // constructing this test topology must not invent duplicate declarations.
             let explicitTypes = Set(scope.routeAttachments.map { ObjectIdentifier($0.routeType) })
             let inherited = compiled.routeAttachments.filter { !explicitTypes.contains(ObjectIdentifier($0.routeType)) }
-            scope.useDefinitions(RouteDefinitions([RouteScopeDeclaration(routes: scope.routeAttachments + inherited)]))
+            let routes = scope.routeAttachments + inherited
+            scope.useDefinitions(RouteDefinitions([
+                .init(destinations: routes.compactMap(\.destination)),
+                .init(routes: routes.map(\.source))
+            ]))
             for id in compiled.branchScopes.keys where scope.branchScopes[id] == nil {
                 let child = compiled.branchScopes[id]
                 compiled.setBranch(nil, for: id)

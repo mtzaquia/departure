@@ -20,6 +20,31 @@
 //  SOFTWARE.
 //
 
+/// Each placement in a map has its own identity, even when two branches
+/// include the same declaration. All visits to that placement share this object.
+final class CompiledRoute: Sendable {
+    let source: AnyRouteDeclaration
+    let destination: AnyRouteDestination?
+    let childScope: RouteDefinitions
+
+    var routeType: any Route.Type { source.routeType }
+    var presentationKind: RoutePresentationKind { source.presentationKind }
+    var isGlobal: Bool { source.isGlobal }
+
+    /// A conflict disables the declaration. A missing builder still shadows
+    /// outer declarations and produces a specific warning when requested.
+    fileprivate init?(_ source: AnyRouteDeclaration, destinations: RouteDestinationBindings) {
+        let binding = destinations.binding(for: source.routeType)
+        if case .conflict? = binding { return nil }
+        self.source = source
+        destination = binding?.declaration
+        childScope = RouteDefinitions(source.children, id: source.scopeID, destinations: destinations)
+        if destination == nil {
+            log.departureWarning("Route `\(source.routeType)` has no destination builder in its assembled map.")
+        }
+    }
+}
+
 /// Immutable definitions shared by every runtime instance of one map occurrence.
 final class RouteDefinitions: Sendable {
     struct BranchContainer {
@@ -46,7 +71,7 @@ final class RouteDefinitions: Sendable {
 
     static let empty = RouteDefinitions([])
     let scopeID: DeclarationBinding<AnyHashable>?
-    private let routesByType: OrderedStorage<ObjectIdentifier, DeclarationBinding<AnyRouteDeclaration>>
+    private let routesByType: OrderedStorage<ObjectIdentifier, DeclarationBinding<CompiledRoute>>
     let branchContainer: DeclarationBinding<BranchContainer>?
     let globals: RouteDefinitions?
     let presentationStyles: Set<RoutePresentationKind>
@@ -55,19 +80,25 @@ final class RouteDefinitions: Sendable {
     let traceDestinations: RouteDestinationBindings
 #endif
 
-    init(_ declarations: [RouteScopeDeclaration], id: AnyHashable? = nil, destinations: RouteDestinationBindings? = nil) {
-        let destinations = destinations ?? RouteDestinationBindings(declarations: declarations)
+    convenience init(_ declarations: [RouteScopeDeclaration], id: AnyHashable? = nil) {
+        let destinations = RouteDestinationBindings(declarations: declarations)
+        let globals = declarations.flatMap { declaration -> [RouteScopeDeclaration] in
+            if case .globals(let children) = declaration.content { return children }
+            return []
+        }
+        self.init(declarations, id: id, destinations: destinations,
+                  globals: globals.isEmpty ? nil : RouteDefinitions(globals, destinations: destinations))
+    }
+
+    fileprivate init(_ declarations: [RouteScopeDeclaration], id: AnyHashable? = nil,
+                     destinations: RouteDestinationBindings, globals: RouteDefinitions? = nil) {
+        self.globals = globals
 #if DEBUG
         traceDeclarations = declarations
         traceDestinations = destinations
 #endif
-        let globalDeclarations = declarations.flatMap { declaration -> [RouteScopeDeclaration] in
-            if case .globals(let children) = declaration.content { return children }
-            return []
-        }
-        globals = globalDeclarations.isEmpty ? nil : RouteDefinitions(globalDeclarations, destinations: destinations)
         var scopeID = id.map { DeclarationBinding.declared($0) }
-        var routes = OrderedStorage<ObjectIdentifier, DeclarationBinding<AnyRouteDeclaration>>()
+        var routes = OrderedStorage<ObjectIdentifier, DeclarationBinding<CompiledRoute>>()
         var branchContainer: DeclarationBinding<BranchContainer>?
         for declaration in declarations {
             switch declaration.content {
@@ -101,15 +132,7 @@ final class RouteDefinitions: Sendable {
                         log.departureWarning("Conflicting route declarations for `\(route.routeType)`; the route is disabled in this scope.")
                         continue
                     }
-                    if case .conflict? = destinations.binding(for: route.routeType) {
-                        routes[type] = .conflict
-                    } else {
-                        let compiled = route.compiled(destinations: destinations)
-                        if compiled.destination == nil {
-                            log.departureWarning("Route `\(route.routeType)` has no destination builder in its assembled map.")
-                        }
-                        routes[type] = .declared(compiled)
-                    }
+                    routes[type] = CompiledRoute(route, destinations: destinations).map(DeclarationBinding.declared) ?? .conflict
                 }
             }
         }
@@ -119,6 +142,6 @@ final class RouteDefinitions: Sendable {
         self.branchContainer = branchContainer
     }
 
-    var routeAttachments: [AnyRouteDeclaration] { routesByType.values.compactMap(\.declaration) }
-    func routeBinding(for type: any Route.Type) -> DeclarationBinding<AnyRouteDeclaration>? { routesByType[ObjectIdentifier(type)] }
+    var routeAttachments: [CompiledRoute] { routesByType.values.compactMap(\.declaration) }
+    func routeBinding(for type: any Route.Type) -> DeclarationBinding<CompiledRoute>? { routesByType[ObjectIdentifier(type)] }
 }
