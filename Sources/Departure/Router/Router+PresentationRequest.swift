@@ -95,9 +95,6 @@ extension RouterEngine {
         if isNavigating, !(await waitToCommit(request)) { return nil }
 
         let destination = await presentResolvedRoute(resolved, request: request)
-        if !isNavigating, acceptedPresentationRequest === request {
-            await dismissInactiveBranchModal()
-        }
         return destination.flatMap { $0.belongs(to: tree) ? $0 : nil }
     }
 

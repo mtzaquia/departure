@@ -35,7 +35,6 @@ final class RouteScope: Identifiable {
     @ObservationIgnored private(set) var definitions: RouteDefinitions
     private(set) var activeBranch: AnyHashable?
     @ObservationIgnored private(set) var branchScopes = OrderedStorage<AnyHashable, RouteScope>()
-    @ObservationIgnored var isPendingBranchDismissal = false
 
     @ObservationIgnored private lazy var ownedPath = RoutePath(owner: self)
     @ObservationIgnored weak var anchorTree: RouteTree?

@@ -52,7 +52,9 @@ extension RouterEngine {
 
         let plan = RouteTree.UnwindPlan(retaining: [replacing], reason: .presentation)
         let operation = beginNavigationOperation(plan: plan)
-        await removeForPresentation(operation, request: request)
+        commitNavigationOperation(operation)
+        if operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) { releasePresentationAdmission(request) }
+        await completeRemoval(operation)
         return await canResumePresentation(request) && tree.isValidPresentationTarget(match)
     }
 
@@ -62,7 +64,7 @@ extension RouterEngine {
         defer { finishNavigationOperation(operation) }
         commitNavigationOperation(operation)
         guard operation.removedScopes.contains(where: \.isAwaitingPresentationEnd) else { return }
-        if operation.presentation != nil { replacePendingPresentation(operation) }
+        replacePendingPresentation(operation)
         releasePresentationAdmission(request)
         await waitForNavigationOperation(operation)
         takePendingPresentation(operation)
@@ -100,6 +102,8 @@ extension RouterEngine {
             }
             defer { hostWarning?.cancel() }
             let destination = await operation.waitForPresentation()
+            // A replacement global can still need the same native presenter.
+            await dismissInactiveBranchModal(after: plan.removedScopes)
             return !Task.isCancelled ? destination : nil
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -176,17 +180,25 @@ extension RouterEngine {
         var dismissal: NavigationOperation?
         mutateRouteGraph {
             accepted = scope.setActiveBranch(branch, writesBinding: writesBinding)
-            guard accepted, !scope.isConcurrent, let outgoingBranch = scope.branchScopes[previousBranch],
-                  let modal = scope.modal, modal.presentationDeclaration?.isGlobal != true,
-                  modal.ancestry.contains(where: { $0 === outgoingBranch })
-            else { return }
-            if hasGlobalPresentation(startingAt: modal) {
-                modal.isPendingBranchDismissal = true
-                return
+            if accepted, !scope.isConcurrent, let modal = scope.modal, shouldDismissBranchModal(modal) {
+                dismissal = beginBranchModalDismissal(modal)
             }
-            dismissal = beginBranchModalDismissal(modal)
         }
         return (accepted, dismissal)
+    }
+
+    /// A modal follows its logical branch, even when SwiftUI hosts it on the
+    /// container. A global starts its own flow and needs its presenters until
+    /// native dismissal completes. The user can reselect the branch meanwhile.
+    func shouldDismissBranchModal(_ modal: RouteScope) -> Bool {
+        guard !modal.participatesInNavigation else { return false }
+        if RouteTree.modalStack(in: modal).contains(where: { $0.presentationDeclaration?.isGlobal == true }) {
+            return false
+        }
+        return !navigationOperations.lazy.flatMap(\.removedScopes).contains {
+            $0.presentationDeclaration?.isGlobal == true && $0.isAwaitingPresentationEnd
+                && $0.ancestry.contains { $0 === modal }
+        }
     }
 
     private func beginBranchModalDismissal(_ modal: RouteScope) -> NavigationOperation? {
@@ -198,22 +210,9 @@ extension RouterEngine {
         return nil
     }
 
-    func hasGlobalPresentation(startingAt modal: RouteScope) -> Bool {
-        modal.presentationDeclaration?.isGlobal == true
-            || RouteTree.modalStack(in: modal).contains { $0.presentationDeclaration?.isGlobal == true }
-            || navigationOperations.lazy.flatMap(\.removedScopes).contains {
-                $0.presentationDeclaration?.isGlobal == true && $0.isAwaitingPresentationEnd
-                    && $0.ancestry.contains { $0 === modal }
-            }
-    }
-
-    func dismissInactiveBranchModal() async {
-        // A deselected branch's modal remains the native host of a global
-        // until that global and its presentation have left.
-        let stack = tree.modalStack
-        let aboveLastGlobal = stack.reversed().prefix { $0.presentationDeclaration?.isGlobal != true }
-        guard let modal = aboveLastGlobal.last(where: { $0.isPendingBranchDismissal && !$0.participatesInNavigation }),
-              !hasGlobalPresentation(startingAt: modal),
+    private func dismissInactiveBranchModal(after removed: [RouteScope]) async {
+        guard removed.contains(where: { $0.presentationDeclaration?.isGlobal == true }),
+              let modal = tree.modalStack.first(where: shouldDismissBranchModal),
               let dismissal = beginBranchModalDismissal(modal) else { return }
         await waitForNavigationOperation(dismissal)
         finishNavigationOperation(dismissal)
@@ -385,7 +384,7 @@ extension RouterEngine {
     func completeRemoval(_ operation: NavigationOperation) async {
         defer { finishNavigationOperation(operation) }
         await waitForNavigationOperation(operation)
-        await dismissInactiveBranchModal()
+        await dismissInactiveBranchModal(after: operation.removedScopes)
     }
 
     /// Capture outgoing projections before cutting their owning edges in the live tree.

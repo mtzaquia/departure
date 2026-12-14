@@ -149,6 +149,7 @@ struct LifecycleTeardownRoute: SampleDeepLinkRoute {
 }
 
 struct PendingGlobalView: View {
+    @Environment(\.router) private var router
     @UnwindRoute var unwindRoute
 
     var body: some View {
@@ -159,8 +160,15 @@ struct PendingGlobalView: View {
                     .font(.caption.weight(.semibold))
                     .accessibilityIdentifier(SampleAppAccessibility.pendingGlobalText)
 
+                Button("Open Settings behind this cover") {
+                    Task { await router.branch(LandingView.TabItem.settings).present(LocalDetailRoute()) }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(SampleAppAccessibility.pendingGlobalOpenSettingsButton)
+
                 Button("Dismiss") { Task { await unwindRoute() } }
                     .labPrimaryButton(color: LabPalette.coral)
+                    .accessibilityIdentifier(SampleAppAccessibility.pendingGlobalDismissButton)
             }
         }
     }
@@ -398,6 +406,10 @@ struct DismissProbeView: View {
             Button("Present nested modal") { Task { await router.present(NestedModalRoute()) } }
             .buttonStyle(.bordered)
             .accessibilityIdentifier(SampleAppAccessibility.dismissProbePresentNestedButton)
+
+            Button("Present global cover") { Task { await router.present(PendingGlobalRoute()) } }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier(SampleAppAccessibility.dismissProbePresentGlobalButton)
 
             Button("Present settings modal") { Task { await router.branch(LandingView.TabItem.settings).present(SettingsModalRoute()) } }
             .labPrimaryButton()

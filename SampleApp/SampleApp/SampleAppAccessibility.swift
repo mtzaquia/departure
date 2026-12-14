@@ -151,6 +151,7 @@ enum SampleAppAccessibility {
     static let dismissProbePresentNestedButton = "sample.dismiss-probe.present-nested"
     static let dismissProbePresentSettingsModalButton = "sample.dismiss-probe.present-settings-modal"
     static let dismissProbeOpenSettingsDetailButton = "sample.dismiss-probe.open-settings-detail"
+    static let dismissProbePresentGlobalButton = "sample.dismiss-probe.present-global"
     static let nestedModalText = "sample.nested-modal.text"
     static let nestedModalDismissButton = "sample.nested-modal.dismiss"
     static let settingsModalText = "sample.settings-modal.text"
@@ -158,6 +159,8 @@ enum SampleAppAccessibility {
     static let rerouteChainFinalText = "sample.reroute-chain-final.text"
     static let rerouteChainFinalDismissButton = "sample.reroute-chain-final.dismiss"
     static let pendingGlobalText = "sample.pending-global.text"
+    static let pendingGlobalOpenSettingsButton = "sample.pending-global.open-settings"
+    static let pendingGlobalDismissButton = "sample.pending-global.dismiss"
 
     static let alertText = "sample.alert.text"
     static let alertDismissUnwindButton = "sample.alert.dismiss-unwind"

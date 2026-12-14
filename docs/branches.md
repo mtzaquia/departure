@@ -41,11 +41,18 @@ struct RootView: View {
 
 The model owns one selected value. When connected to a view, the container accepts exactly one `.routing(branch:)` binding owner. Multiple owners report a diagnostic, retain the current selection, and disable selection changes until one remains. Removing a binding retains the model's selection and branch history. Once the scope leaves the live tree, outgoing attachments cannot synchronize or restore its bindings. Plain `.routing()` hosts and branch-content `.routing(branchValue)` modifiers do not own the container's selection.
 
-Switching exclusive branches dismisses sheets and covers declared by the outgoing branch, including their descendants. Returning to that branch restores the path up to the modal's presenter. A presentation declared in [`GlobalMap`](global-routes.md) stays in the foreground across the switch. If an outgoing branch modal hosts a global above it, Departure dismisses the branch modal once the globals it hosts have left, provided its branch is still deselected.
-
 Use branch values representable by the binding's selection type. For example, enum branch values should use a binding to that enum rather than to strings. An incompatible write reports the branch value and both types, rejects activation, and leaves navigation unchanged. Optional bindings can represent their corresponding nonoptional branch values.
 
 Definitions outside `Branch` belong to the enclosing container. Route builders can contain further branch maps, allowing nested containers without a view registration step.
+
+## What survives a tab switch
+
+Each tab keeps its push history. Switching tabs dismisses the outgoing tab’s sheets and covers, including their children. This automatic dismissal skips unwind handlers. A sheet declared on the container belongs to neither tab and stays open.
+
+A [global route](global-routes.md) stays in front and keeps any sheet it needs underneath. Suppose Wallet presents a transaction sheet and a global authentication cover opens above it. If the app selects Home during authentication, the result depends on which tab is selected when the cover finishes dismissing.
+
+- If Home is still selected, Departure closes the transaction sheet and reveals Home. Returning to Wallet shows the screen that opened the sheet.
+- If the app has switched back to Wallet, the same transaction sheet is still open.
 
 ## Target a branch
 

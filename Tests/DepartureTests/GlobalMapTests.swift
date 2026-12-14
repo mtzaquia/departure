@@ -765,7 +765,8 @@ struct GlobalMapTests {
         #expect(engine.currentRouteScope === engine.root)
     }
 
-    @Test func globalOverBranchSheetDefersItsDismissalUntilTheLastGlobalLeaves() async throws {
+    @Test(arguments: [false, true])
+    func globalOverBranchSheetUsesSelectionAtNativeCompletion(returnHome: Bool) async throws {
         let engine = RouterEngine(routes: RootRouteMap {
             Branches {
                 Branch("home") { testSheet(testDestination(AppModal.self)) }
@@ -813,13 +814,71 @@ struct GlobalMapTests {
         #expect(!lock.belongs(to: engine.tree))
         #expect(sheet.belongs(to: engine.tree))
         #expect(engine.routePresentation(from: home, matching: .sheet)?.scope === sheet)
+        if returnHome { #expect(await engine.activateBranch("home", in: engine.root)) }
         nativeLock.synchronize(nil)
         nativeLock.completeDismissal(of: ObjectIdentifier(lock), in: engine)
         #expect(await unlock.value)
         #expect(sheetDismissals == 0)
+        #expect(sheet.belongs(to: engine.tree) == returnHome)
+        #expect(engine.currentRouteScope === (returnHome ? sheet : settings))
+        #expect(home.path.isEmpty == !returnHome)
+    }
+
+    @Test func replacingAGlobalKeepsTheSameSheetUntilItsBranchReturns() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") { testSheet(testDestination(AppModal.self)) }
+                Branch("settings") {}
+            }
+            GlobalMap { testSheet(testDestination(SecondFactor.self)) }
+        })
+        let root = Router(engine: engine, scope: engine.root)
+        await root.branch("home").present(AppModal())
+        let sheet = try #require(engine.root.modal)
+        await root.present(SecondFactor(challenge: 1))
+        #expect(await engine.activateBranch("settings", in: engine.root))
+        await root.present(SecondFactor(challenge: 2))
+        let replacement = try #require(sheet.modal)
+        #expect((replacement.route as? SecondFactor)?.challenge == 2)
+        #expect(engine.root.modal === sheet)
+        #expect(await engine.activateBranch("home", in: engine.root))
+        #expect(await engine.unwindRouteAction(from: replacement)())
+        #expect(engine.currentRouteScope === sheet)
+        #expect(await engine.activateBranch("settings", in: engine.root))
         #expect(!sheet.belongs(to: engine.tree))
-        #expect(engine.currentRouteScope === settings)
-        #expect(home.path.isEmpty)
+    }
+
+    @Test func nativeDismissalOfDeselectedSheetKeepsItsGlobalAndOriginalPush() async throws {
+        let engine = RouterEngine(routes: RootRouteMap {
+            Branches {
+                Branch("home") {
+                    testPush(testDestination(AppDetail.self)) { testSheet(testDestination(AppModal.self)) }
+                }
+                Branch("settings") {}
+            }
+            GlobalMap { testCover(testDestination(Lock.self)) }
+        })
+        let root = Router(engine: engine, scope: engine.root)
+        await root.branch("home").present(AppDetail())
+        let detail = engine.currentRouteScope
+        var dismissals = 0
+        detail.installHookDeclarations(hookDeclarations: [UnwindHandler(AppModal.self) { dismissals += 1 }.declaration])
+        await root.branch("home").present(AppModal())
+        let sheet = try #require(engine.root.modal)
+        await root.present(Lock())
+        let lock = engine.currentRouteScope
+        let unlock = engine.unwindRouteAction(from: lock)
+        #expect(await engine.activateBranch("settings", in: engine.root))
+
+        engine.nativePresentationDidDismiss(sheet)
+        try await waitUntil { !engine.isNavigating }
+        #expect(dismissals == 1)
+        #expect(!sheet.belongs(to: engine.tree))
+        #expect(engine.currentRouteScope === lock)
+        #expect(await unlock())
+        #expect(engine.currentRouteScope === engine.root.branchScopes["settings"])
+        #expect(await engine.activateBranch("home", in: engine.root))
+        #expect(engine.currentRouteScope === detail)
     }
 
     @Test func coveredBranchRequestCanActivateItsTargetAndPresentAnotherGlobal() async {

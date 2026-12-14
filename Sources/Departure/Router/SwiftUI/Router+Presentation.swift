@@ -63,9 +63,7 @@ extension RouterEngine {
         if host.belongs(to: tree) {
             if style.isModal, let modal = host.modal,
                modal.presentation?.nativeHost === host, modal.presentationDeclaration?.presentationKind == style {
-                if isRehostingPresentation(in: modal) { return nil }
-                if let branch = host.branchID, let parent = host.parent,
-                   !parent.participates(inBranch: branch), !hasGlobalPresentation(startingAt: modal) { return nil }
+                guard !isRehostingPresentation(in: modal), !shouldDismissBranchModal(modal) else { return nil }
                 return PresentedRoute(scope: modal)
             }
             if !style.isModal, let scope = host.path.scopes.first(where: {

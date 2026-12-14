@@ -249,6 +249,24 @@ import Testing
         #expect(engine.currentRouteScope === wallet)
     }
 
+    @Test func containerHostedSheetFollowsItsBranchEvenBeforeCleanup() async throws {
+        let engine = modalFixture()
+        let selection = Selection("first")
+        let owner = RouteScopeAttachment.ID()
+        bind(selection, owner: owner, in: engine)
+        engine.routeScopeDidInstallInView(engine.root)
+        let router = Router(engine: engine, scope: engine.root)
+        await router.branch("first").present(LoginRoute())
+        let sheet = try #require(engine.root.modal)
+        let binding = engine.routePresentationBinding(from: engine.root, matching: .sheet, hostedBy: owner)
+        #expect(binding.wrappedValue?.scope === sheet)
+
+        // Read the binding between the selection write and the path change.
+        engine.root.setActiveBranch("second")
+        #expect(sheet.belongs(to: engine.tree))
+        #expect(binding.wrappedValue == nil)
+    }
+
     @Test func successorModalWaitsForBranchDismissalToFinish() async throws {
         let engine = modalFixture()
         let router = Router(engine: engine, scope: engine.root)
